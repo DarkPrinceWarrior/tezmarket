@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: tezmarket
+    runtime: docker
+    plan: free
+    region: frankfurt
+    branch: main
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    envVars:
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: ASHNA_DB_PATH
+        value: /tmp/tezmarket/tezmarket.sqlite3

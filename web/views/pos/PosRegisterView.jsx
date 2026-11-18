@@ -1,0 +1,2130 @@
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  apiFetch,
+  formatAfn,
+  normalizeDigits,
+  offlinePosQueue,
+  pickLocalized,
+  toPersianDigits,
+} from '../../api.js';
+import {
+  Badge,
+  DropdownSelect,
+  EmptyState,
+  Modal,
+  dismissDetailsPopup,
+} from '../../components/SharedUI.jsx';
+import { ScannerDock, buildScannerPresets } from './ScannerDock.jsx';
+import { ThermalReceiptModal } from './ThermalReceiptModal.jsx';
+import { createPosT } from './posLocale.js';
+import { playScannerBeep } from './sound.js';
+
+const MONO_FONT = "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+
+function newUuid() {
+  if (typeof crypto !== 'undefined' && crypto.randomUUID) {
+    return crypto.randomUUID();
+  }
+  return `pos-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+}
+
+function calcLineUnitPrice(product, saleUnit) {
+  const base = Number(product.price_afn || 0);
+  const blisters = Math.max(1, Number(product.blisters_per_pack || 1));
+  if (saleUnit === 'seer') return Math.round(base * 7.0 * 100) / 100;
+  if (saleUnit === 'blister') return Math.round((base / blisters) * 100) / 100;
+  return base;
+}
+
+function formatTrimmedQty(value, lang = 'ru') {
+  const num = Number(Number(value || 0).toFixed(2));
+  const raw = String(num);
+  return lang === 'fa' || lang === 'ps' ? toPersianDigits(raw) : raw;
+}
+
+function ChevronDownIcon({ className = '' }) {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      aria-hidden="true"
+      className={className}
+      style={{ flexShrink: 0 }}
+    >
+      <path d="m4 6 4 4 4-4" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function BarcodeMenuIcon() {
+  return (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      aria-hidden="true"
+      style={{ flexShrink: 0, color: 'var(--muted, #666C7A)' }}
+    >
+      <path d="M2.5 3.5v9M5.2 3.5v9M8 3.5v9M10.8 3.5v9M13.5 3.5v9" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function SoundIcon({ muted }) {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.55"
+      aria-hidden="true"
+      style={{ flexShrink: 0 }}
+    >
+      <path d="M2.5 6.2H5l3.5-2.7v9L5 9.8H2.5V6.2Z" strokeLinejoin="round" />
+      {muted ? (
+        <path d="M11.2 6.2 14 9M14 6.2 11.2 9" strokeLinecap="round" />
+      ) : (
+        <path d="M11 5.6a3.5 3.5 0 0 1 0 4.8M12.8 4a5.8 5.8 0 0 1 0 8" strokeLinecap="round" />
+      )}
+    </svg>
+  );
+}
+
+export function PosRegisterView({
+  lang,
+  dir,
+  t,
+  activeStoreId,
+  activeStore,
+  products = [],
+  batches = [],
+  nasiyaCustomers = [],
+  onReloadStoreData,
+  onRefreshBootstrap,
+}) {
+  const usdRate = Number(activeStore?.usd_rate_afn || 66.2);
+  const pt = createPosT(lang);
+  const presetsPanelId = useId();
+  const quickSkuFormId = useId();
+  const presetsRef = useRef(null);
+
+  const [cart, setCart] = useState([]);
+  const [tileCategory, setTileCategory] = useState('all');
+  const [catalogQuery, setCatalogQuery] = useState('');
+
+  // Scanner & presets state
+  const [scanning, setScanning] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [lastScanResult, setLastScanResult] = useState(null);
+  const [expiredModalData, setExpiredModalData] = useState(null);
+  const [quickSkuModal, setQuickSkuModal] = useState(null);
+  const [quickSkuPrice, setQuickSkuPrice] = useState('');
+  const [quickSkuName, setQuickSkuName] = useState('');
+  const [quickSkuSaving, setQuickSkuSaving] = useState(false);
+  const quickPriceInputRef = useRef(null);
+
+  // Payment state ('cash_afn' | 'hesabpay' | 'nasiya' | 'split')
+  const [payMode, setPayMode] = useState('cash_afn');
+  const [cashAfnInput, setCashAfnInput] = useState('');
+  const [showCustomCashInput, setShowCustomCashInput] = useState(false);
+  const [cashUsdInput, setCashUsdInput] = useState('');
+  const [hesabpayInput, setHesabpayInput] = useState('');
+  const [nasiyaInput, setNasiyaInput] = useState('');
+  const [hesabpayCustomerQr, setHesabpayCustomerQr] = useState(null);
+  const [selectedNasiyaId, setSelectedNasiyaId] = useState('');
+
+  // Offline DABS queue
+  const [offlineMode, setOfflineMode] = useState(false);
+  const [offlineQueue, setOfflineQueue] = useState(() => offlinePosQueue.list());
+
+  // Receipt & operational feedback
+  const [receiptModalOpen, setReceiptModalOpen] = useState(false);
+  const [lastReceipt, setLastReceipt] = useState(null);
+  const [recentReceipts, setRecentReceipts] = useState([]);
+  const [recentOpen, setRecentOpen] = useState(false);
+  const [statusMsg, setStatusMsg] = useState(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => dismissDetailsPopup(presetsRef.current), []);
+
+  useEffect(() => {
+    if (quickSkuModal) {
+      setTimeout(() => quickPriceInputRef.current?.focus(), 60);
+    }
+  }, [quickSkuModal]);
+
+  useEffect(() => {
+    setStatusMsg(null);
+    setLastScanResult(null);
+    setSelectedNasiyaId('');
+    setRecentOpen(false);
+    setShowCustomCashInput(false);
+    let active = true;
+    apiFetch(`/api/pos/receipts?store_id=${activeStoreId}&limit=8`)
+      .then((res) => {
+        if (active && Array.isArray(res?.receipts)) setRecentReceipts(res.receipts);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [activeStoreId]);
+
+  const presetItems = useMemo(
+    () => buildScannerPresets(products, batches, lang),
+    [products, batches, lang]
+  );
+
+  const nasiyaOptions = useMemo(
+    () => [
+      { value: '', label: `— ${t('pos.nasiyaSelect')} —` },
+      ...nasiyaCustomers.map((nc) => ({
+        value: String(nc.id),
+        label: nc.name,
+        badge: `${formatAfn(nc.balance_afn, lang)} / ${formatAfn(nc.credit_limit_afn, lang)}`,
+      })),
+    ],
+    [nasiyaCustomers, lang, t]
+  );
+
+  const handleNasiyaChange = (eOrVal) => {
+    if (typeof eOrVal === 'string' || typeof eOrVal === 'number') {
+      setSelectedNasiyaId(String(eOrVal));
+    } else {
+      setSelectedNasiyaId(String(eOrVal?.target?.value ?? eOrVal?.value ?? ''));
+    }
+  };
+
+  const addProductToCart = (product, opts = {}) => {
+    if (!product) return;
+    const saleUnit = opts.saleUnit || product.unit || 'unit';
+    const qty = Number(opts.qty || 1);
+    const batchNo = opts.batchNo || null;
+    const gs1Code = opts.gs1Code || null;
+    const expiryDate = opts.expiryDate || null;
+    const scannedBarcode = opts.scannedBarcode || product.barcode || '';
+
+    setCart((prev) => {
+      const idx = prev.findIndex(
+        (line) =>
+          line.product.id === product.id &&
+          line.sale_unit === saleUnit &&
+          (line.batch_no || '') === (batchNo || '')
+      );
+      if (idx >= 0 && !opts.replaceQty) {
+        const next = [...prev];
+        next[idx] = {
+          ...next[idx],
+          qty: Math.round((next[idx].qty + qty) * 1000) / 1000,
+        };
+        return next;
+      }
+      return [
+        ...prev,
+        {
+          lineId: `${product.id}-${saleUnit}-${batchNo || 'std'}-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
+          product,
+          qty,
+          sale_unit: saleUnit,
+          batch_no: batchNo,
+          gs1_code: gs1Code,
+          expiry_date: expiryDate,
+          scanned_barcode: scannedBarcode,
+        },
+      ];
+    });
+  };
+
+  const subtotalAfn = useMemo(() => {
+    return (
+      Math.round(
+        cart.reduce((sum, line) => {
+          const unitPrice = calcLineUnitPrice(line.product, line.sale_unit);
+          return sum + unitPrice * Number(line.qty || 0);
+        }, 0) * 100
+      ) / 100
+    );
+  }, [cart]);
+
+  const effectivePayments = useMemo(() => {
+    if (payMode === 'cash_afn') {
+      const tendered = Number(normalizeDigits(cashAfnInput)) || subtotalAfn;
+      return { cash_afn: tendered, cash_usd: 0, hesabpay_afn: 0, mpaisa_afn: 0, nasiya_afn: 0 };
+    }
+    if (payMode === 'hesabpay') {
+      return { cash_afn: 0, cash_usd: 0, hesabpay_afn: subtotalAfn, mpaisa_afn: 0, nasiya_afn: 0 };
+    }
+    if (payMode === 'nasiya') {
+      return { cash_afn: 0, cash_usd: 0, hesabpay_afn: 0, mpaisa_afn: 0, nasiya_afn: subtotalAfn };
+    }
+    return {
+      cash_afn: Number(normalizeDigits(cashAfnInput)) || 0,
+      cash_usd: Number(normalizeDigits(cashUsdInput)) || 0,
+      hesabpay_afn: Number(normalizeDigits(hesabpayInput)) || 0,
+      mpaisa_afn: 0,
+      nasiya_afn: Number(normalizeDigits(nasiyaInput)) || 0,
+    };
+  }, [payMode, cashAfnInput, cashUsdInput, hesabpayInput, nasiyaInput, subtotalAfn]);
+
+  const paidEquivalentAfn = useMemo(() => {
+    return (
+      Math.round(
+        (effectivePayments.cash_afn +
+          effectivePayments.cash_usd * usdRate +
+          effectivePayments.hesabpay_afn +
+          effectivePayments.mpaisa_afn +
+          effectivePayments.nasiya_afn) *
+          100
+      ) / 100
+    );
+  }, [effectivePayments, usdRate]);
+
+  const changeAfn = Math.max(0, Math.round((paidEquivalentAfn - subtotalAfn) * 100) / 100);
+
+  const selectedNasiya = useMemo(
+    () => nasiyaCustomers.find((c) => String(c.id) === String(selectedNasiyaId)) || null,
+    [nasiyaCustomers, selectedNasiyaId]
+  );
+
+  const nasiyaExceeded = useMemo(() => {
+    if (effectivePayments.nasiya_afn <= 0) return false;
+    if (!selectedNasiya) return true;
+    return (
+      Number(selectedNasiya.balance_afn) + effectivePayments.nasiya_afn >
+      Number(selectedNasiya.credit_limit_afn) + 0.01
+    );
+  }, [effectivePayments.nasiya_afn, selectedNasiya]);
+
+  const handleScanCode = async (code) => {
+    setScanning(true);
+    setStatusMsg(null);
+    try {
+      let res;
+      if (offlineMode) {
+        const localProd = products.find((p) => p.barcode === code);
+        if (localProd) {
+          res = { scan_type: 'product', blocked_expired: false, product: localProd, code };
+        } else {
+          res = await apiFetch('/api/pos/scan', {
+            method: 'POST',
+            body: { store_id: activeStoreId, code },
+          });
+        }
+      } else {
+        res = await apiFetch('/api/pos/scan', {
+          method: 'POST',
+          body: { store_id: activeStoreId, code },
+        });
+      }
+      setLastScanResult(res);
+
+      if (res.blocked_expired || res.scan_type === 'expired_blocked') {
+        setExpiredModalData(res);
+        return res;
+      }
+
+      if (res.scan_type === 'hesabpay_qr') {
+        setHesabpayCustomerQr(res);
+        setPayMode('hesabpay');
+        setStatusMsg({
+          tone: 'success',
+          text: `QR (${res.phone || 'HesabPay'}) · ${formatAfn(subtotalAfn, lang)}`,
+        });
+        return res;
+      }
+
+      if (res.scan_type === 'receipt_qr' && res.receipt) {
+        setLastReceipt(res.receipt);
+        setReceiptModalOpen(true);
+        return res;
+      }
+
+      if (res.scan_type === 'master_catalog_hit' && res.master_item) {
+        setQuickSkuModal({ barcode: code, master: res.master_item });
+        setQuickSkuPrice(String(res.master_item.suggested_price_afn || ''));
+        setQuickSkuName(pickLocalized(res.master_item, 'name', lang) || res.master_item.name_ru);
+        return res;
+      }
+
+      if (res.scan_type === 'not_found') {
+        setQuickSkuModal({ barcode: code, master: null });
+        setQuickSkuPrice('');
+        setQuickSkuName('');
+        return res;
+      }
+
+      if (res.scan_type === 'weighable' && res.product) {
+        addProductToCart(res.product, {
+          saleUnit: 'kg',
+          qty: res.weight_kg || 1,
+          scannedBarcode: code,
+        });
+        return res;
+      }
+
+      if (res.scan_type === 'gs1_valid') {
+        if (!res.product) {
+          setStatusMsg({
+            tone: 'error',
+            text: `${pt('gtinMissingStoreMsg')} (${res.gtin})`,
+          });
+          return res;
+        }
+        addProductToCart(res.product, {
+          saleUnit: res.product.unit || 'pack',
+          qty: 1,
+          batchNo: res.batch_no,
+          gs1Code: code,
+          expiryDate: res.expiry_date,
+          scannedBarcode: code,
+        });
+        return res;
+      }
+
+      if (res.scan_type === 'product' && res.product) {
+        addProductToCart(res.product, {
+          saleUnit: res.product.unit || 'unit',
+          qty: 1,
+          batchNo: res.fefo_batch?.batch_no || null,
+          expiryDate: res.fefo_batch?.expiry_date || null,
+          scannedBarcode: code,
+        });
+        return res;
+      }
+
+      return res;
+    } catch (err) {
+      setStatusMsg({ tone: 'error', text: err.message });
+      return null;
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const handlePresetClick = async (preset) => {
+    if (presetsRef.current) {
+      presetsRef.current.open = false;
+    }
+    const res = await handleScanCode(preset.code);
+    if (res?.blocked_expired || res?.scan_type === 'expired_blocked') {
+      playScannerBeep('expired', muted);
+    } else if (res?.scan_type === 'master_catalog_hit' || res?.scan_type === 'not_found') {
+      playScannerBeep('catalog', muted);
+    } else {
+      playScannerBeep('ok', muted);
+    }
+  };
+
+  const handleQuickSkuSubmit = async (e) => {
+    e.preventDefault();
+    if (!quickSkuModal) return;
+    const priceNum = Number(normalizeDigits(quickSkuPrice));
+    if (!Number.isFinite(priceNum) || priceNum <= 0) {
+      setStatusMsg({ tone: 'error', text: pt('quickPricePh') });
+      return;
+    }
+    setQuickSkuSaving(true);
+    try {
+      const m = quickSkuModal.master;
+      const res = await apiFetch('/api/pos/quick-sku', {
+        method: 'POST',
+        body: {
+          store_id: activeStoreId,
+          barcode: quickSkuModal.barcode,
+          price_afn: priceNum,
+          stock_qty: 20,
+          name_ru: m ? m.name_ru : quickSkuName || `Товар ${quickSkuModal.barcode}`,
+          name_fa: m ? m.name_fa : quickSkuName || `جنس ${quickSkuModal.barcode}`,
+          name_ps: m ? m.name_ps : quickSkuName || `توکی ${quickSkuModal.barcode}`,
+          name_en: m ? m.name_en : quickSkuName || `Item ${quickSkuModal.barcode}`,
+          category: m ? m.category : 'grocery',
+          unit: m ? m.unit : 'unit',
+        },
+      });
+      if (res?.product) {
+        addProductToCart(res.product, {
+          saleUnit: res.product.unit || 'unit',
+          qty: 1,
+          scannedBarcode: res.product.barcode,
+        });
+        setStatusMsg({
+          tone: 'success',
+          text: `${pickLocalized(res.product, 'name', lang)} · ${formatAfn(res.product.price_afn, lang)}`,
+        });
+      }
+      setQuickSkuModal(null);
+      await onReloadStoreData?.();
+    } catch (err) {
+      setStatusMsg({ tone: 'error', text: err.message });
+    } finally {
+      setQuickSkuSaving(false);
+    }
+  };
+
+  const handleRemoveCartLine = async (line) => {
+    setCart((prev) => prev.filter((item) => item.lineId !== line.lineId));
+    if (!offlineMode && line.scanned_barcode) {
+      apiFetch('/api/pos/void-scan', {
+        method: 'POST',
+        body: {
+          store_id: activeStoreId,
+          barcode: line.scanned_barcode,
+          product_name: line.product.name_ru || line.product.name_en,
+          price_afn: calcLineUnitPrice(line.product, line.sale_unit) * line.qty,
+          reason: 'removed_after_scan',
+        },
+      }).catch(() => {});
+    }
+  };
+
+  const handleStepCartLine = (line, delta) => {
+    const nextQty = Math.round((Number(line.qty || 0) + delta) * 100) / 100;
+    if (nextQty <= 0) {
+      handleRemoveCartLine(line);
+      return;
+    }
+    setCart((prev) =>
+      prev.map((item) => (item.lineId === line.lineId ? { ...item, qty: nextQty } : item))
+    );
+  };
+
+  const handleClearVoidCart = async () => {
+    if (!cart.length) return;
+    if (!offlineMode) {
+      const sample = cart[0];
+      apiFetch('/api/pos/void-scan', {
+        method: 'POST',
+        body: {
+          store_id: activeStoreId,
+          barcode: sample.scanned_barcode || sample.product.barcode || sample.product.sku,
+          product_name: `${sample.product.name_ru} (+${Math.max(0, cart.length - 1)})`,
+          price_afn: subtotalAfn,
+          reason: 'cancelled_scanned_cart',
+        },
+      }).catch(() => {});
+    }
+    setCart([]);
+    setCashAfnInput('');
+    setShowCustomCashInput(false);
+    setCashUsdInput('');
+    setHesabpayInput('');
+    setNasiyaInput('');
+    setLastScanResult(null);
+    setStatusMsg({ tone: 'success', text: t('pos.clearVoid') });
+  };
+
+  const handleBakeBatch = async () => {
+    if (presetsRef.current) {
+      presetsRef.current.open = false;
+    }
+    try {
+      const res = await apiFetch('/api/pos/bake-batch', {
+        method: 'POST',
+        body: { store_id: activeStoreId, qty: 40 },
+      });
+      playScannerBeep('ok', muted);
+      setStatusMsg({
+        tone: 'success',
+        text: `${pt('bakedSuccessMsg')} · +40 (${res.flour_deducted_kg} kg)`,
+      });
+      await onReloadStoreData?.();
+    } catch (err) {
+      setStatusMsg({ tone: 'error', text: err.message });
+    }
+  };
+
+  const handleCheckout = async () => {
+    if (!cart.length) return;
+    if (effectivePayments.nasiya_afn > 0 && !selectedNasiyaId) {
+      setStatusMsg({ tone: 'error', text: pt('nasiyaLimitError') });
+      return;
+    }
+    if (nasiyaExceeded) {
+      setStatusMsg({ tone: 'error', text: pt('nasiyaLimitError') });
+      return;
+    }
+
+    const clientUuid = newUuid();
+    const payload = {
+      store_id: activeStoreId,
+      client_receipt_uuid: clientUuid,
+      sale_channel: offlineMode ? 'offline_sync' : 'pos',
+      items: cart.map((line) => ({
+        product_id: line.product.id,
+        barcode: line.product.barcode,
+        qty: line.qty,
+        sale_unit: line.sale_unit,
+        batch_no: line.batch_no || undefined,
+        gs1_code: line.gs1_code || undefined,
+      })),
+      payments: effectivePayments,
+      nasiya_customer_id: effectivePayments.nasiya_afn > 0 ? Number(selectedNasiyaId) : null,
+      created_at: new Date().toISOString(),
+    };
+
+    if (offlineMode) {
+      const previewItems = cart.map((line) => {
+        const up = calcLineUnitPrice(line.product, line.sale_unit);
+        return {
+          product_id: line.product.id,
+          barcode: line.product.barcode,
+          name_ru: line.product.name_ru,
+          name_fa: line.product.name_fa,
+          name_ps: line.product.name_ps,
+          name_en: line.product.name_en,
+          qty: line.qty,
+          sale_unit: line.sale_unit,
+          batch_no: line.batch_no,
+          gs1_code: line.gs1_code,
+          unit_price_afn: up,
+          line_total_afn: Math.round(up * line.qty * 100) / 100,
+          afda_reg_no: line.product.afda_reg_no,
+          dosage: line.product.dosage,
+        };
+      });
+      const localReceipt = {
+        ...payload,
+        receipt_no: `OFFLINE-${offlineQueue.length + 1}`,
+        subtotal_afn: subtotalAfn,
+        total_afn: subtotalAfn,
+        fee_afn: 0,
+        fee_tier: 'offline_pending',
+        ...effectivePayments,
+        change_afn: changeAfn,
+        items: previewItems,
+        prev_hash: 'LOCAL_SQLITE_CHAIN',
+        receipt_hash: `local-${clientUuid.slice(0, 16)}`,
+      };
+      const nextQ = offlinePosQueue.push(localReceipt);
+      setOfflineQueue(nextQ);
+      playScannerBeep('cash', muted);
+      setLastReceipt(localReceipt);
+      setReceiptModalOpen(true);
+      setCart([]);
+      setCashAfnInput('');
+      setShowCustomCashInput(false);
+      setCashUsdInput('');
+      setHesabpayInput('');
+      setNasiyaInput('');
+      setHesabpayCustomerQr(null);
+      setLastScanResult(null);
+      setStatusMsg({
+        tone: 'success',
+        text: `${localReceipt.receipt_no} · ${pt('offlineQueueLabel')}: ${formatTrimmedQty(nextQ.length, lang)}`,
+      });
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await apiFetch('/api/pos/checkout', {
+        method: 'POST',
+        body: payload,
+      });
+      playScannerBeep('cash', muted);
+      setLastReceipt(res.receipt);
+      setReceiptModalOpen(true);
+      setRecentReceipts((prev) => [res.receipt, ...prev].slice(0, 8));
+      setCart([]);
+      setCashAfnInput('');
+      setShowCustomCashInput(false);
+      setCashUsdInput('');
+      setHesabpayInput('');
+      setNasiyaInput('');
+      setHesabpayCustomerQr(null);
+      setLastScanResult(null);
+      setStatusMsg({
+        tone: 'success',
+        text: `${res.receipt.receipt_no} · ${formatAfn(res.receipt.total_afn, lang)}`,
+      });
+      await Promise.all([onReloadStoreData?.(), onRefreshBootstrap?.()]);
+    } catch (err) {
+      playScannerBeep('expired', muted);
+      setStatusMsg({ tone: 'error', text: err.message });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSyncOfflineQueue = async () => {
+    const list = offlinePosQueue.list();
+    if (!list.length) return;
+    setSubmitting(true);
+    try {
+      const res = await apiFetch('/api/pos/sync-offline', {
+        method: 'POST',
+        body: {
+          store_id: activeStoreId,
+          receipts: list.map((r) => ({
+            store_id: r.store_id || activeStoreId,
+            client_receipt_uuid: r.client_receipt_uuid,
+            items: r.items.map((it) => ({
+              product_id: it.product_id,
+              barcode: it.barcode,
+              qty: it.qty,
+              sale_unit: it.sale_unit,
+              batch_no: it.batch_no,
+              gs1_code: it.gs1_code,
+            })),
+            payments: r.payments,
+            nasiya_customer_id: r.nasiya_customer_id || null,
+            created_at: r.created_at,
+          })),
+        },
+      });
+      offlinePosQueue.removeMany(list.map((r) => r.client_receipt_uuid));
+      setOfflineQueue(offlinePosQueue.list());
+      setOfflineMode(false);
+      playScannerBeep('ok', muted);
+      setStatusMsg({
+        tone: 'success',
+        text: `${pt('syncShort')}: ${res.synced}`,
+      });
+      const recs = await apiFetch(`/api/pos/receipts?store_id=${activeStoreId}&limit=8`);
+      if (recs?.receipts) setRecentReceipts(recs.receipts);
+      await Promise.all([onReloadStoreData?.(), onRefreshBootstrap?.()]);
+    } catch (err) {
+      setStatusMsg({ tone: 'error', text: err.message });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const filteredTiles = useMemo(() => {
+    const q = normalizeDigits(catalogQuery.trim()).toLowerCase();
+    return products.filter((p) => {
+      if (tileCategory === 'bakery' && p.category !== 'bakery') return false;
+      if (tileCategory === 'hot_food' && p.category !== 'hot_food') return false;
+      if (
+        tileCategory === 'grocery' &&
+        !['grocery', 'fruits', 'dairy_meat'].includes(p.category)
+      ) {
+        return false;
+      }
+      if (tileCategory === 'pharmacy' && p.category !== 'pharmacy') return false;
+
+      if (q) {
+        const hay = [
+          p.name_ru,
+          p.name_fa,
+          p.name_ps,
+          p.name_en,
+          p.barcode,
+          p.sku,
+          p.inn_generic,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [products, tileCategory, catalogQuery]);
+
+  const categoryTabs = [
+    { id: 'all', label: pt('catAll') },
+    { id: 'bakery', label: pt('catBakeryTab') },
+    { id: 'hot_food', label: pt('catHotTab') },
+    { id: 'grocery', label: pt('catProductsTab') },
+    { id: 'pharmacy', label: pt('catAfdaTab') },
+  ];
+
+  const paymentTabs = [
+    { id: 'cash_afn', label: pt('payTabCash') },
+    { id: 'hesabpay', label: pt('payTabHesab') },
+    { id: 'nasiya', label: pt('payTabNasiya') },
+    { id: 'split', label: pt('payTabSplit') },
+  ];
+
+  const showSplitNasiyaSelect =
+    payMode === 'split' && Number(normalizeDigits(nasiyaInput)) > 0;
+
+  const cashNum = Number(normalizeDigits(cashAfnInput)) || 0;
+  const isExactSelected = cashAfnInput !== '' && Math.abs(cashNum - subtotalAfn) < 0.01;
+
+  return (
+    <div style={{ display: 'grid', gap: 16, minWidth: 0 }}>
+      <style>{`
+        .pos-page-intro {
+          display: grid !important;
+          grid-template-columns: minmax(0, 1.55fr) minmax(320px, 1fr);
+          gap: 20px;
+          align-items: center !important;
+          margin-bottom: 0 !important;
+          position: relative;
+          z-index: 60;
+        }
+        .pos-intro-primary {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 12px;
+          min-width: 0;
+        }
+        .pos-intro-primary > h1 {
+          margin: 0 !important;
+          line-height: 1.2;
+          color: var(--ink, #111318);
+        }
+        .pos-intro-controls {
+          display: flex;
+          align-items: center;
+          justify-content: flex-end;
+          gap: 8px;
+          flex-wrap: wrap;
+          min-width: 0;
+        }
+        .pos-left-col {
+          display: grid;
+          gap: 16px;
+          min-width: 0;
+          align-content: start;
+        }
+        .pos-offline-pill {
+          height: 38px !important;
+          min-height: 38px !important;
+          padding-inline: 13px !important;
+          border-radius: 9px !important;
+          display: inline-flex;
+          align-items: center;
+          gap: 8px;
+          font-size: 13px !important;
+          font-weight: 500 !important;
+          background: #FFFFFF !important;
+          border: 1px solid #E4E7EC !important;
+          color: var(--ink, #111318) !important;
+          transition: border-color 0.15s ease, background-color 0.15s ease;
+        }
+        .pos-offline-pill:hover {
+          border-color: #CBD5E1 !important;
+          background: #FAFBFD !important;
+        }
+        .pos-offline-pill.is-offline {
+          background: #FFFBEB !important;
+          border-color: rgba(217, 119, 6, 0.36) !important;
+          color: #B45309 !important;
+          font-weight: 600 !important;
+        }
+        .pos-offline-pill.is-offline:hover {
+          background: #FEF3C7 !important;
+          border-color: rgba(217, 119, 6, 0.52) !important;
+        }
+        .pos-scanner-presets {
+          position: relative;
+          z-index: 60;
+        }
+        .pos-scanner-presets > summary {
+          height: 38px !important;
+          min-height: 38px !important;
+          padding-inline: 13px !important;
+          border-radius: 9px !important;
+          background: #FFFFFF !important;
+          border: 1px solid #E4E7EC !important;
+          color: var(--ink, #111318) !important;
+          font-size: 13px !important;
+          font-weight: 500 !important;
+          display: inline-flex;
+          align-items: center;
+          gap: 7px;
+          list-style: none;
+          cursor: pointer;
+          user-select: none;
+          transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+        }
+        .pos-scanner-presets > summary::-webkit-details-marker {
+          display: none;
+        }
+        .pos-scanner-presets > summary:hover {
+          border-color: #CBD5E1 !important;
+          background: #FAFBFD !important;
+        }
+        .pos-scanner-presets[open] > summary {
+          border-color: var(--cobalt, #2563EB) !important;
+          box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14) !important;
+        }
+        .pos-scanner-presets[open] > summary .pos-presets-chevron {
+          transform: rotate(180deg);
+        }
+        .pos-presets-chevron {
+          transition: transform 0.16s ease;
+          color: var(--muted, #666C7A);
+        }
+        .pos-scanner-presets .task-quick-panel {
+          position: absolute;
+          top: calc(100% + 6px);
+          inset-inline-start: auto;
+          inset-inline-end: 0;
+          z-index: 60;
+          width: min(332px, calc(100vw - 32px));
+          min-width: 0;
+          padding: 6px !important;
+          border-radius: 12px !important;
+          border: 1px solid #E4E7EC !important;
+          background: #FFFFFF !important;
+          box-shadow: 0 12px 32px -6px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.05) !important;
+          display: grid;
+          gap: 2px !important;
+        }
+        .pos-preset-row {
+          width: 100%;
+          min-height: 36px;
+          padding: 6px 10px;
+          border-radius: 8px;
+          border: 0;
+          background: transparent;
+          color: #111318;
+          font-size: 13px;
+          font-weight: 500;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          text-align: start;
+          cursor: pointer;
+          transition: background-color 0.12s ease, color 0.12s ease;
+        }
+        .pos-preset-row:hover {
+          background: #F3F4F7;
+        }
+        .pos-preset-row.danger {
+          color: #BE123C;
+        }
+        .pos-preset-row.danger:hover {
+          background: #FFF1F2;
+        }
+        .pos-preset-code {
+          font-family: ${MONO_FONT};
+          font-size: 11px;
+          font-weight: 500;
+          line-height: 1.35;
+          padding: 2px 6px;
+          border-radius: 5px;
+          background: #F3F4F7;
+          color: #666C7A;
+          white-space: nowrap;
+          flex-shrink: 0;
+        }
+        .pos-preset-row.danger .pos-preset-code {
+          background: #FFF1F2;
+          color: #9F1239;
+        }
+        .pos-preset-footer {
+          border-top: 1px solid #EEF0F4;
+          margin-top: 4px;
+          padding-top: 6px;
+          display: grid;
+          grid-template-columns: 1fr auto;
+          gap: 6px;
+        }
+        .pos-preset-util {
+          min-height: 34px;
+          padding: 6px 10px;
+          border-radius: 8px;
+          border: 1px solid #E4E7EC;
+          background: #FAFBFD;
+          color: #111318;
+          font-size: 12.5px;
+          font-weight: 500;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 6px;
+          cursor: pointer;
+          transition: background-color 0.12s ease, border-color 0.12s ease;
+        }
+        .pos-preset-util:hover {
+          background: #F3F4F7;
+          border-color: #CBD5E1;
+        }
+        .pos-catalog-grid {
+          padding: 18px 20px 20px;
+          display: grid;
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+          gap: 12px;
+        }
+        .pos-catalog-tile {
+          background: #FFFFFF;
+          border: 1px solid #E4E7EC;
+          border-radius: 12px;
+          padding: 14px 16px;
+          text-align: start;
+          display: flex;
+          flex-direction: column;
+          justify-content: space-between;
+          gap: 12px;
+          min-width: 0;
+          min-height: 108px;
+          cursor: pointer;
+          transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+        }
+        .pos-catalog-tile:hover {
+          border-color: #CBD5E1;
+          background: #FAFBFD;
+        }
+        .pos-catalog-tile:active {
+          transform: translateY(0.5px);
+        }
+        .pos-sticky-col {
+          position: sticky;
+          top: 84px;
+          display: grid;
+          gap: 12px;
+          min-width: 0;
+        }
+        .pos-check-panel {
+          border: 1px solid #E4E7EC;
+          border-radius: 12px;
+          background: #FFFFFF;
+          overflow: visible;
+        }
+        .pos-check-head {
+          padding: 16px 20px;
+          border-bottom: 1px solid #EEF0F4;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+        }
+        .pos-check-head h2 {
+          margin: 0;
+          font-size: 16px;
+          font-weight: 600;
+          color: #111318;
+          letter-spacing: -0.015em;
+          font-variant-numeric: tabular-nums;
+        }
+        .pos-clear-btn {
+          background: transparent;
+          border: 0;
+          padding: 4px 6px;
+          border-radius: 6px;
+          font-size: 12.5px;
+          font-weight: 500;
+          color: #666C7A;
+          cursor: pointer;
+          transition: color 0.14s ease, background-color 0.14s ease;
+        }
+        .pos-clear-btn:hover {
+          color: #E11D48;
+          background: #FFF1F2;
+        }
+        .pos-qty-btn {
+          width: 28px !important;
+          height: 28px !important;
+          min-width: 28px !important;
+          min-height: 28px !important;
+          padding: 0 !important;
+          border-radius: 7px !important;
+          background: #F3F4F7 !important;
+          border: 1px solid #E4E7EC !important;
+          color: #111318 !important;
+          font-size: 15px !important;
+          font-weight: 600 !important;
+          line-height: 1 !important;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          cursor: pointer;
+          transition: background-color 0.12s ease, border-color 0.12s ease;
+        }
+        .pos-qty-btn:hover {
+          background: #E4E7EC !important;
+          border-color: #CBD5E1 !important;
+        }
+        .pos-unit-pills {
+          display: inline-flex;
+          align-items: center;
+          gap: 2px;
+          padding: 2px;
+          border-radius: 6px;
+          background: #F3F4F7;
+          width: fit-content;
+        }
+        .pos-unit-pill {
+          border: 0;
+          background: transparent;
+          color: #666C7A;
+          font-size: 11px;
+          font-weight: 500;
+          padding: 2px 7px;
+          border-radius: 4px;
+          cursor: pointer;
+          line-height: 1.3;
+        }
+        .pos-unit-pill.is-active {
+          background: #FFFFFF;
+          color: #111318;
+          font-weight: 600;
+          box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+        }
+        .pos-pay-tabs {
+          width: 100%;
+          display: grid !important;
+          grid-template-columns: repeat(4, minmax(0, 1fr));
+          gap: 3px;
+        }
+        .pos-pay-tabs > button {
+          padding-inline: 6px !important;
+          text-align: center;
+          justify-content: center;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          font-size: 12.5px !important;
+        }
+        .pos-tender-chip {
+          height: 36px;
+          min-height: 36px;
+          padding-inline: 6px;
+          border-radius: 8px;
+          background: #FFFFFF;
+          border: 1px solid #E4E7EC;
+          color: #111318;
+          font-size: 13px;
+          font-weight: 500;
+          font-variant-numeric: tabular-nums;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          cursor: pointer;
+          white-space: nowrap;
+          transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+        }
+        .pos-tender-chip:hover:not(:disabled) {
+          border-color: #CBD5E1;
+          background: #FAFBFD;
+        }
+        .pos-tender-chip:disabled {
+          opacity: 0.48;
+          cursor: not-allowed;
+          background: #F7F8FA;
+          color: #9CA3AF;
+        }
+        .pos-tender-chip.is-active {
+          background: var(--brand, #18181B) !important;
+          border-color: var(--brand, #18181B) !important;
+          color: #FFFFFF !important;
+          font-weight: 600;
+        }
+        .pos-checkout-cta {
+          height: 46px !important;
+          min-height: 46px !important;
+          border-radius: 10px !important;
+          background: var(--brand, #18181B) !important;
+          border-color: var(--brand, #18181B) !important;
+          color: #FFFFFF !important;
+          font-size: 15px !important;
+          font-weight: 600 !important;
+          font-variant-numeric: tabular-nums;
+        }
+        .pos-checkout-cta:hover:not(:disabled) {
+          background: var(--brand-hover, #27272A) !important;
+          border-color: var(--brand-hover, #27272A) !important;
+        }
+        .pos-recent-chevron {
+          transition: transform 0.16s ease;
+          color: var(--muted, #666C7A);
+        }
+        .pos-recent-chevron.is-open {
+          transform: rotate(180deg);
+        }
+        .pos-recent-row {
+          width: 100%;
+          background: transparent;
+          border: 0;
+          padding: 10px 6px;
+          border-radius: 7px;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          font-size: 13px;
+          color: #111318;
+          text-align: start;
+          cursor: pointer;
+          font-variant-numeric: tabular-nums;
+          transition: background-color 0.12s ease;
+        }
+        .pos-recent-row:hover {
+          background: #F7F8FA;
+        }
+        @media (max-width: 1150px) {
+          .pos-sticky-col {
+            position: static;
+          }
+        }
+        @media (max-width: 960px) {
+          .pos-page-intro {
+            display: flex !important;
+            align-items: center !important;
+            flex-wrap: wrap;
+            gap: 10px 8px;
+          }
+          .pos-intro-primary {
+            display: contents;
+          }
+          .pos-intro-primary > h1 {
+            order: 1;
+            margin-inline-end: auto !important;
+          }
+          .pos-intro-controls {
+            order: 2;
+          }
+          .pos-scanner-presets {
+            order: 3;
+          }
+        }
+        @media (max-width: 780px) {
+          .pos-catalog-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+          }
+        }
+        @media (max-width: 520px) {
+          .pos-catalog-grid {
+            grid-template-columns: 1fr;
+          }
+          .pos-pay-tabs {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+          }
+          .pos-scanner-presets .task-quick-panel {
+            inset-inline-start: auto;
+            inset-inline-end: 0;
+            width: min(308px, calc(100vw - 32px));
+          }
+        }
+      `}</style>
+
+      {/* Clean 2-Column Aligned Page Intro: Касса + Сканер·демо above left col; Онлайн/Офлайн above right col */}
+      <div className="page-intro pos-page-intro">
+        <div className="pos-intro-primary">
+          <h1>{pt('posRegisterTitle')}</h1>
+
+          <details ref={presetsRef} className="task-quick-filters pos-scanner-presets">
+            <summary aria-controls={presetsPanelId}>
+              <BarcodeMenuIcon />
+              <span>{pt('scannerPresetsLabel')}</span>
+              <ChevronDownIcon className="pos-presets-chevron" />
+              {muted && <span className="active-filter-dot" />}
+            </summary>
+            <div id={presetsPanelId} className="task-quick-panel">
+              {presetItems.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`pos-preset-row ${item.danger ? 'danger' : ''}`.trim()}
+                  onClick={() => handlePresetClick(item)}
+                >
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {item.label}
+                  </span>
+                  <span dir="ltr" className="pos-preset-code">
+                    {item.code.length > 14 ? `${item.code.slice(0, 11)}…` : item.code}
+                  </span>
+                </button>
+              ))}
+
+              <div className="pos-preset-footer">
+                <button
+                  type="button"
+                  className="pos-preset-util"
+                  onClick={handleBakeBatch}
+                >
+                  <span>{pt('bakeTandoorShort')}</span>
+                </button>
+                <button
+                  type="button"
+                  className="pos-preset-util"
+                  onClick={() => setMuted((m) => !m)}
+                  title={muted ? pt('soundOff') : pt('soundOn')}
+                >
+                  <SoundIcon muted={muted} />
+                  <span>{muted ? pt('soundOff') : pt('soundOn')}</span>
+                </button>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <div className="toolbar-actions pos-intro-controls">
+          <button
+            type="button"
+            className={`button small pos-offline-pill ${offlineMode ? 'is-offline' : 'secondary'}`.trim()}
+            aria-pressed={offlineMode}
+            title={offlineMode ? pt('offlineToggleHint') : pt('onlineToggleHint')}
+            onClick={() => setOfflineMode((v) => !v)}
+          >
+            <span
+              aria-hidden="true"
+              style={{
+                width: 7,
+                height: 7,
+                borderRadius: '50%',
+                background: offlineMode ? '#D97706' : '#059669',
+                boxShadow: offlineMode
+                  ? '0 0 0 3px rgba(217, 119, 6, 0.16)'
+                  : '0 0 0 3px rgba(5, 150, 105, 0.14)',
+                flexShrink: 0,
+              }}
+            />
+            <span>{offlineMode ? pt('offlineShort') : pt('onlineShort')}</span>
+            {offlineMode && offlineQueue.length > 0 && (
+              <span
+                dir="ltr"
+                style={{
+                  background: 'rgba(217, 119, 6, 0.16)',
+                  color: '#92400E',
+                  borderRadius: 5,
+                  padding: '1px 6px',
+                  fontSize: 11,
+                  fontFamily: MONO_FONT,
+                  fontWeight: 600,
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
+                {formatTrimmedQty(offlineQueue.length, lang)}
+              </span>
+            )}
+          </button>
+
+          {offlineQueue.length > 0 && (
+            <button
+              type="button"
+              className="button primary small"
+              style={{
+                height: 38,
+                minHeight: 38,
+                borderRadius: 9,
+                background: 'var(--brand, #18181B)',
+                borderColor: 'var(--brand, #18181B)',
+                color: '#FFFFFF',
+              }}
+              onClick={handleSyncOfflineQueue}
+              disabled={submitting}
+            >
+              <span>{pt('syncShort')}</span>
+              <span
+                dir="ltr"
+                style={{
+                  background: 'rgba(255, 255, 255, 0.2)',
+                  borderRadius: 5,
+                  padding: '1px 6px',
+                  fontSize: 11,
+                  fontFamily: MONO_FONT,
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
+                {formatTrimmedQty(offlineQueue.length, lang)}
+              </span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* 2-Column Cashier Workstation: Scanner + Catalog left, Check flush right */}
+      <div className="dashboard-grid pos-layout" style={{ alignItems: 'start' }}>
+        {/* Left Column: Full-Width Scanner Bar + Scan Notice + 3-Column Product Catalog */}
+        <div className="pos-left-col">
+          <ScannerDock
+            lang={lang}
+            t={t}
+            onScanCode={handleScanCode}
+            lastScanResult={lastScanResult}
+            products={products}
+            scanning={scanning}
+            muted={muted}
+            query={catalogQuery}
+            onQueryChange={setCatalogQuery}
+          />
+
+          {statusMsg && (
+            <div
+              className={`notice ${statusMsg.tone === 'error' ? 'error' : 'success'}`}
+              style={{
+                margin: 0,
+                borderRadius: 10,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+              }}
+            >
+              <span>{statusMsg.text}</span>
+              <button
+                type="button"
+                className="icon-button"
+                style={{ width: 26, height: 26, minWidth: 26, minHeight: 26, padding: 0, flexShrink: 0 }}
+                onClick={() => setStatusMsg(null)}
+                aria-label={t('common.close')}
+              >
+                ×
+              </button>
+            </div>
+          )}
+
+          <section className="data-panel" aria-label={pt('quickTilesTitle')}>
+          <div className="data-toolbar">
+            <div className="workspace-tabs" role="tablist" aria-label={pt('quickTilesTitle')}>
+              {categoryTabs.map((cat) => {
+                const active = tileCategory === cat.id;
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    aria-current={active ? 'page' : undefined}
+                    className={active ? 'is-active' : ''}
+                    onClick={() => setTileCategory(cat.id)}
+                  >
+                    {cat.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {filteredTiles.length === 0 ? (
+            <EmptyState title={t('common.empty')} subtitle={pt('catalogEmptySub')} />
+          ) : (
+            <div className="pos-catalog-grid">
+              {filteredTiles.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  className="pos-catalog-tile"
+                  onClick={() => addProductToCart(p, { saleUnit: p.unit || 'unit', qty: 1 })}
+                >
+                  <span
+                    style={{
+                      fontSize: 14,
+                      fontWeight: 500,
+                      color: '#111318',
+                      lineHeight: 1.38,
+                    }}
+                  >
+                    {pickLocalized(p, 'name', lang)}
+                  </span>
+
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                      width: '100%',
+                      marginTop: 'auto',
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontSize: 12,
+                        color: '#666C7A',
+                        background: '#F3F4F7',
+                        borderRadius: 6,
+                        padding: '2px 8px',
+                        lineHeight: 1.4,
+                        fontVariantNumeric: 'tabular-nums',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {formatTrimmedQty(p.stock_qty, lang)} {t(`pos.unit.${p.unit}`, p.unit)}
+                    </span>
+
+                    <strong
+                      style={{
+                        fontSize: 15,
+                        fontWeight: 600,
+                        color: '#111318',
+                        fontVariantNumeric: 'tabular-nums',
+                        textAlign: 'end',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {formatAfn(p.price_afn, lang)}
+                    </strong>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+          </section>
+        </div>
+
+        {/* Right Column: Minimalist Active Check */}
+        <div className="pos-sticky-col">
+          <section className="data-panel pos-check-panel" aria-label={pt('currentCheckTitle')}>
+            <div className="pos-check-head">
+              <h2>
+                {pt('currentCheckTitle')}
+                {cart.length > 0 ? ` (${formatTrimmedQty(cart.length, lang)})` : ''}
+              </h2>
+              {cart.length > 0 && (
+                <button
+                  type="button"
+                  className="pos-clear-btn"
+                  onClick={handleClearVoidCart}
+                >
+                  {pt('clearCheckBtn')}
+                </button>
+              )}
+            </div>
+
+            {cart.length === 0 ? (
+              <div
+                style={{
+                  padding: '32px 20px',
+                  textAlign: 'center',
+                  color: '#666C7A',
+                  fontSize: 13.5,
+                }}
+              >
+                <div style={{ fontWeight: 600, color: '#111318', marginBottom: 4 }}>
+                  {pt('cartEmptyTitle')}
+                </div>
+                <div>{pt('cartEmptySub')}</div>
+              </div>
+            ) : (
+              <div style={{ padding: '4px 20px' }}>
+                {cart.map((line, idx) => {
+                  const unitPrice = calcLineUnitPrice(line.product, line.sale_unit);
+                  const lineTotal = Math.round(unitPrice * line.qty * 100) / 100;
+                  const canBlister = Number(line.product.blisters_per_pack || 1) > 1;
+                  const canSeer = line.product.unit === 'kg' || line.sale_unit === 'seer';
+                  const unitChoices = canBlister
+                    ? ['pack', 'blister']
+                    : canSeer
+                      ? ['kg', 'seer']
+                      : null;
+
+                  return (
+                    <div
+                      key={line.lineId}
+                      style={{
+                        padding: '12px 0',
+                        borderBottom: idx === cart.length - 1 ? 0 : '1px solid #EEF0F4',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 10,
+                      }}
+                    >
+                      <div style={{ minWidth: 0, flex: 1, display: 'grid', gap: 4 }}>
+                        <div
+                          style={{
+                            fontSize: 14,
+                            fontWeight: 500,
+                            color: '#111318',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {pickLocalized(line.product, 'name', lang)}
+                        </div>
+                        {unitChoices ? (
+                          <div className="pos-unit-pills" role="group" aria-label={pt('colQtyUnit')}>
+                            {unitChoices.map((u) => {
+                              const activeU = line.sale_unit === u;
+                              return (
+                                <button
+                                  key={u}
+                                  type="button"
+                                  className={`pos-unit-pill ${activeU ? 'is-active' : ''}`.trim()}
+                                  aria-pressed={activeU}
+                                  onClick={() =>
+                                    setCart((prev) =>
+                                      prev.map((it) =>
+                                        it.lineId === line.lineId ? { ...it, sale_unit: u } : it
+                                      )
+                                    )
+                                  }
+                                >
+                                  {t(`pos.unit.${u}`, u)}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ) : null}
+                      </div>
+
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          flexShrink: 0,
+                          fontVariantNumeric: 'tabular-nums',
+                        }}
+                      >
+                        <button
+                          type="button"
+                          className="pos-qty-btn"
+                          aria-label={t('common.decrease')}
+                          onClick={() => handleStepCartLine(line, -1)}
+                        >
+                          −
+                        </button>
+                        <span
+                          dir="ltr"
+                          style={{
+                            minWidth: 24,
+                            textAlign: 'center',
+                            fontSize: 13.5,
+                            fontWeight: 600,
+                            color: '#111318',
+                          }}
+                        >
+                          {formatTrimmedQty(line.qty, lang)}
+                        </span>
+                        <button
+                          type="button"
+                          className="pos-qty-btn"
+                          aria-label={t('common.increase')}
+                          onClick={() => handleStepCartLine(line, 1)}
+                        >
+                          +
+                        </button>
+                        <strong
+                          className="number-value"
+                          style={{
+                            minWidth: 70,
+                            textAlign: 'end',
+                            fontSize: 14,
+                            fontWeight: 600,
+                            color: '#111318',
+                          }}
+                        >
+                          {formatAfn(lineTotal, lang)}
+                        </strong>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Single Clear Total Row (hidden on empty check to avoid 0 ؋ clutter) */}
+            {cart.length > 0 && (
+              <div
+                style={{
+                  padding: '16px 20px',
+                  borderTop: '1px solid #EEF0F4',
+                  display: 'flex',
+                  alignItems: 'baseline',
+                  justifyContent: 'space-between',
+                  gap: 12,
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
+                <span style={{ fontWeight: 600, color: '#111318', fontSize: 15 }}>
+                  {pt('totalDue')}
+                </span>
+                <strong
+                  style={{
+                    fontSize: 24,
+                    fontWeight: 700,
+                    color: '#111318',
+                    letterSpacing: '-0.02em',
+                    lineHeight: 1.15,
+                    fontVariantNumeric: 'tabular-nums',
+                  }}
+                >
+                  <bdi dir={dir}>{formatAfn(subtotalAfn, lang)}</bdi>
+                </strong>
+              </div>
+            )}
+
+            {/* Sleek 4-Segment Payment Choice + Tactile Tender Chips + 46px Carbon CTA */}
+            <div
+              style={{
+                padding: '16px 20px 20px',
+                borderTop: '1px solid #EEF0F4',
+                display: 'grid',
+                gap: 12,
+              }}
+            >
+              <div
+                className="workspace-tabs pos-pay-tabs"
+                role="tablist"
+                aria-label={pt('payMethodLabel')}
+              >
+                {paymentTabs.map((m) => {
+                  const active = payMode === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      aria-current={active ? 'page' : undefined}
+                      className={active ? 'is-active' : ''}
+                      onClick={() => setPayMode(m.id)}
+                    >
+                      {m.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Cash AFN: 4 tactile tender chips + always-accessible custom cash & live change when cart has items */}
+              {payMode === 'cash_afn' && (
+                <div style={{ display: 'grid', gap: 8 }}>
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+                      gap: 6,
+                    }}
+                  >
+                    <button
+                      type="button"
+                      disabled={cart.length === 0}
+                      className={`pos-tender-chip ${cart.length > 0 && isExactSelected ? 'is-active' : ''}`.trim()}
+                      onClick={() => {
+                        setShowCustomCashInput(false);
+                        setCashAfnInput(subtotalAfn > 0 ? String(subtotalAfn) : '');
+                      }}
+                    >
+                      {t('express.exactCash')}
+                    </button>
+                    {[100, 500, 1000].map((bill) => {
+                      const activeBill = cart.length > 0 && cashAfnInput !== '' && cashNum === bill;
+                      return (
+                        <button
+                          key={bill}
+                          type="button"
+                          disabled={cart.length === 0}
+                          className={`pos-tender-chip ${activeBill ? 'is-active' : ''}`.trim()}
+                          onClick={() => {
+                            setShowCustomCashInput(false);
+                            setCashAfnInput(String(bill));
+                          }}
+                        >
+                          <bdi dir={dir}>{formatAfn(bill, lang)}</bdi>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {cart.length > 0 && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 10,
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      {showCustomCashInput ? (
+                        <div className="field" style={{ flex: '1 1 130px', margin: 0 }}>
+                          <input
+                            type="text"
+                            dir="ltr"
+                            autoFocus
+                            style={{ minHeight: 36, fontVariantNumeric: 'tabular-nums' }}
+                            value={cashAfnInput}
+                            onChange={(e) => setCashAfnInput(e.target.value)}
+                            placeholder={formatAfn(subtotalAfn, lang)}
+                          />
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="text-button"
+                          style={{ fontSize: 12.5, color: '#666C7A' }}
+                          onClick={() => setShowCustomCashInput(true)}
+                        >
+                          {pt('cashCustomBtn')}
+                        </button>
+                      )}
+
+                      {subtotalAfn > 0 && changeAfn > 0 && (
+                        <div
+                          style={{
+                            fontSize: 13.5,
+                            color: '#666C7A',
+                            fontVariantNumeric: 'tabular-nums',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {t('pos.change')}:{' '}
+                          <strong style={{ color: '#111318' }}>
+                            <bdi dir={dir}>{formatAfn(changeAfn, lang)}</bdi>
+                          </strong>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* QR-код (HesabPay) */}
+              {payMode === 'hesabpay' && (
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: 9,
+                    border: '1px solid #E4E7EC',
+                    background: '#F7F8FA',
+                    fontSize: 13,
+                    color: '#666C7A',
+                  }}
+                >
+                  {hesabpayCustomerQr ? (
+                    <span style={{ color: 'var(--cobalt, #2563EB)', fontWeight: 600 }}>
+                      {pt('hesabCardScanned')}{' '}
+                      <bdi dir="ltr" style={{ fontFamily: MONO_FONT }}>
+                        {hesabpayCustomerQr.phone}
+                      </bdi>
+                    </span>
+                  ) : (
+                    <span>{pt('hesabShortHint')}</span>
+                  )}
+                </div>
+              )}
+
+              {/* В долг (Nasiya): Custom 2026 DropdownSelect */}
+              {payMode === 'nasiya' && (
+                <div className="field" style={{ gap: 6, margin: 0 }}>
+                  <DropdownSelect
+                    value={selectedNasiyaId}
+                    onChange={handleNasiyaChange}
+                    onValueChange={handleNasiyaChange}
+                    options={nasiyaOptions}
+                    placeholder={`— ${t('pos.nasiyaSelect')} —`}
+                    ariaLabel={t('pos.nasiyaSelect')}
+                  />
+                  {selectedNasiya && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        fontSize: 12,
+                        color: '#666C7A',
+                        fontVariantNumeric: 'tabular-nums',
+                        paddingInline: 2,
+                      }}
+                    >
+                      <span>
+                        {pt('debtLabel')}:{' '}
+                        <strong style={{ color: '#111318' }}>
+                          {formatAfn(selectedNasiya.balance_afn, lang)}
+                        </strong>
+                      </span>
+                      <span>
+                        {pt('limitLabel')}:{' '}
+                        <strong style={{ color: '#111318' }}>
+                          {formatAfn(selectedNasiya.credit_limit_afn, lang)}
+                        </strong>
+                      </span>
+                    </div>
+                  )}
+                  {nasiyaExceeded && (
+                    <div className="notice error" style={{ margin: 0 }}>
+                      {pt('nasiyaLimitError')}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Разделить (Split) */}
+              {payMode === 'split' && (
+                <div style={{ display: 'grid', gap: 8 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
+                    <div className="field" style={{ margin: 0 }}>
+                      <input
+                        type="text"
+                        dir="ltr"
+                        style={{ minHeight: 38, fontVariantNumeric: 'tabular-nums' }}
+                        value={cashAfnInput}
+                        onChange={(e) => setCashAfnInput(e.target.value)}
+                        placeholder={pt('splitCashAfn')}
+                      />
+                    </div>
+                    <div className="field" style={{ margin: 0 }}>
+                      <input
+                        type="text"
+                        dir="ltr"
+                        style={{ minHeight: 38, fontVariantNumeric: 'tabular-nums' }}
+                        value={hesabpayInput}
+                        onChange={(e) => setHesabpayInput(e.target.value)}
+                        placeholder={pt('splitHesab')}
+                      />
+                    </div>
+                    <div className="field" style={{ margin: 0 }}>
+                      <input
+                        type="text"
+                        dir="ltr"
+                        style={{ minHeight: 38, fontVariantNumeric: 'tabular-nums' }}
+                        value={cashUsdInput}
+                        onChange={(e) => setCashUsdInput(e.target.value)}
+                        placeholder={pt('splitUsdPh')}
+                      />
+                    </div>
+                    <div className="field" style={{ margin: 0 }}>
+                      <input
+                        type="text"
+                        dir="ltr"
+                        style={{ minHeight: 38, fontVariantNumeric: 'tabular-nums' }}
+                        value={nasiyaInput}
+                        onChange={(e) => setNasiyaInput(e.target.value)}
+                        placeholder={pt('splitNasiya')}
+                      />
+                    </div>
+                  </div>
+
+                  {showSplitNasiyaSelect && (
+                    <div className="field" style={{ gap: 6, margin: 0 }}>
+                      <DropdownSelect
+                        value={selectedNasiyaId}
+                        onChange={handleNasiyaChange}
+                        onValueChange={handleNasiyaChange}
+                        options={nasiyaOptions}
+                        placeholder={`— ${t('pos.nasiyaSelect')} —`}
+                        ariaLabel={t('pos.nasiyaSelect')}
+                      />
+                      {nasiyaExceeded && (
+                        <div className="notice error" style={{ margin: 0 }}>
+                          {pt('nasiyaLimitError')}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <button
+                type="button"
+                className="button primary wide pos-checkout-cta"
+                onClick={handleCheckout}
+                disabled={!cart.length || submitting || nasiyaExceeded}
+              >
+                {cart.length > 0 ? (
+                  <>
+                    <span>{pt('checkoutBtnLabel')}</span>{' '}
+                    <bdi dir={dir}>{formatAfn(subtotalAfn, lang)}</bdi>
+                  </>
+                ) : (
+                  pt('checkoutBtnLabel')
+                )}
+              </button>
+            </div>
+          </section>
+
+          {/* Quiet Link/Toggle for Recent Receipts */}
+          {recentReceipts.length > 0 && (
+            <div style={{ display: 'grid', gap: 8 }}>
+              <button
+                type="button"
+                className="text-button"
+                aria-expanded={recentOpen}
+                onClick={() => setRecentOpen((v) => !v)}
+                style={{
+                  justifySelf: 'start',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  fontSize: 13,
+                  color: '#666C7A',
+                  paddingInline: 4,
+                }}
+              >
+                <span>
+                  {pt('recentReceiptsShort')} ({formatTrimmedQty(recentReceipts.length, lang)})
+                </span>
+                <ChevronDownIcon className={`pos-recent-chevron ${recentOpen ? 'is-open' : ''}`.trim()} />
+              </button>
+
+              {recentOpen && (
+                <div className="data-panel" style={{ padding: '6px 10px' }}>
+                  {recentReceipts.map((r, idx) => (
+                    <button
+                      key={r.id || r.client_receipt_uuid}
+                      type="button"
+                      className="pos-recent-row"
+                      onClick={() => {
+                        setLastReceipt(r);
+                        setReceiptModalOpen(true);
+                      }}
+                      style={{
+                        borderBottom: idx === recentReceipts.length - 1 ? 0 : '1px solid #EEF0F4',
+                      }}
+                    >
+                      <span
+                        dir="ltr"
+                        className="small-id"
+                        style={{
+                          fontFamily: MONO_FONT,
+                          fontSize: 12,
+                          background: '#F3F4F7',
+                          color: '#3B3F4A',
+                          padding: '2px 7px',
+                          borderRadius: 5,
+                        }}
+                      >
+                        {r.receipt_no}
+                      </span>
+                      <strong className="number-value" style={{ color: '#111318' }}>
+                        <bdi dir={dir}>{formatAfn(r.total_afn, lang)}</bdi>
+                      </strong>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* AFDA EXPIRED MEDICINE HARD BLOCK MODAL */}
+      <Modal
+        open={Boolean(expiredModalData)}
+        onClose={() => setExpiredModalData(null)}
+        title={t('pos.scannerExpired')}
+        subtitle={
+          expiredModalData?.gtin ? (
+            <span dir="ltr" style={{ fontFamily: MONO_FONT, fontSize: 12 }}>
+              GTIN {expiredModalData.gtin}
+            </span>
+          ) : undefined
+        }
+        dir={dir}
+        footer={
+          <button
+            type="button"
+            className="button danger"
+            onClick={() => setExpiredModalData(null)}
+          >
+            {t('common.confirm')}
+          </button>
+        }
+      >
+        <div style={{ display: 'grid', gap: 14 }}>
+          <div className="notice error" style={{ margin: 0 }}>
+            {expiredModalData?.message || pt('expiredDefaultMsg')}
+          </div>
+          <div style={{ fontSize: 13, color: '#666C7A' }}>
+            {pt('batchLabel')}:{' '}
+            <strong dir="ltr" style={{ fontFamily: MONO_FONT, color: '#111318' }}>
+              {expiredModalData?.batch_no}
+            </strong>{' '}
+            · {pt('expiryLabel')}:{' '}
+            <strong dir="ltr" style={{ fontFamily: MONO_FONT, color: '#111318' }}>
+              {expiredModalData?.expiry_date}
+            </strong>
+            . {pt('afdaAuditNote')}
+          </div>
+        </div>
+      </Modal>
+
+      {/* 3-SECOND QUICK-SKU CREATION MODAL */}
+      <Modal
+        open={Boolean(quickSkuModal)}
+        onClose={() => setQuickSkuModal(null)}
+        title={t('pos.quickSkuTitle')}
+        subtitle={
+          <span dir="ltr" style={{ fontFamily: MONO_FONT, fontSize: 12 }}>
+            {quickSkuModal?.barcode || ''}
+          </span>
+        }
+        dir={dir}
+        footer={
+          <>
+            <button
+              type="button"
+              className="button secondary"
+              onClick={() => setQuickSkuModal(null)}
+            >
+              {t('common.cancel')}
+            </button>
+            <button
+              type="submit"
+              form={quickSkuFormId}
+              className="button primary"
+              style={{
+                background: 'var(--brand, #18181B)',
+                borderColor: 'var(--brand, #18181B)',
+                color: '#FFFFFF',
+              }}
+              disabled={quickSkuSaving}
+            >
+              {pt('saveAndAdd')}
+            </button>
+          </>
+        }
+      >
+        <form id={quickSkuFormId} onSubmit={handleQuickSkuSubmit} style={{ display: 'grid', gap: 14 }}>
+          {quickSkuModal?.master ? (
+            <div
+              style={{
+                padding: 14,
+                borderRadius: 10,
+                border: '1px solid #E4E7EC',
+                background: '#F7F8FA',
+                display: 'grid',
+                gap: 6,
+              }}
+            >
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                <Badge tone="saffron">{pt('kabulCatalogBadge')}</Badge>
+                <Badge tone="neutral">{quickSkuModal.master.origin_country}</Badge>
+              </div>
+              <div style={{ fontSize: 14, fontWeight: 600, color: '#111318' }}>
+                {pickLocalized(quickSkuModal.master, 'name', lang)}
+              </div>
+              <div style={{ fontSize: 12.5, color: '#666C7A' }}>
+                {quickSkuModal.master.name_fa} · {quickSkuModal.master.name_en}
+              </div>
+            </div>
+          ) : (
+            <label className="field">
+              <span>{pt('newItemName')}</span>
+              <input
+                type="text"
+                value={quickSkuName}
+                onChange={(e) => setQuickSkuName(e.target.value)}
+                placeholder={pt('newItemPh')}
+                required
+              />
+            </label>
+          )}
+
+          <label className="field">
+            <span>{t('pos.quickSkuPrice')}</span>
+            <input
+              ref={quickPriceInputRef}
+              type="text"
+              dir="ltr"
+              value={quickSkuPrice}
+              onChange={(e) => setQuickSkuPrice(e.target.value)}
+              placeholder={pt('quickPricePh')}
+              required
+            />
+          </label>
+        </form>
+      </Modal>
+
+      <ThermalReceiptModal
+        open={receiptModalOpen}
+        onClose={() => setReceiptModalOpen(false)}
+        receipt={lastReceipt}
+        store={activeStore}
+        lang={lang}
+        dir={dir}
+        t={t}
+      />
+    </div>
+  );
+}
