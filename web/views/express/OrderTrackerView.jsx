@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { apiFetch, formatAfn, formatDualDate, pickLocalized } from '../../api.js';
-import { Badge, EmptyState, Modal } from '../../components/SharedUI.jsx';
+import { Badge, DataCard, DataCardList, EmptyState, Modal, Segmented } from '../../components/SharedUI.jsx';
 import { KABUL_NAHIAS, ec, formatOrderStatus, getInitials, getNahiaName, toLangDigits } from './expressLocale.js';
 
 const STAFF_ROLES = new Set(['operator', 'owner', 'cashier', 'pharmacist', 'agent', 'courier']);
@@ -71,6 +71,7 @@ const TRACKER_LABELS = {
   ru: {
     tabCurrent: 'Текущий заказ',
     tabHistory: 'Мои заказы и адреса',
+    tabHistoryShort: 'Заказы и адреса',
     courier: 'Курьер',
     gateLandmark: 'Ориентир',
     paymentGate: 'Оплата',
@@ -78,6 +79,7 @@ const TRACKER_LABELS = {
     editBtn: 'Изменить адрес',
     activeBadge: 'Текущий',
     repeatOrder: 'Повторить заказ',
+    repeatShort: 'Повторить',
     trackOrder: 'Отследить',
     staffTools: 'Для персонала',
     noActiveTitle: 'Нет активного заказа',
@@ -87,6 +89,7 @@ const TRACKER_LABELS = {
   fa: {
     tabCurrent: 'سفارش فعال',
     tabHistory: 'سفارش‌ها و آدرس‌ها',
+    tabHistoryShort: 'سفارش و آدرس',
     courier: 'پیک',
     gateLandmark: 'نشانی دروازه',
     paymentGate: 'پرداخت',
@@ -94,6 +97,7 @@ const TRACKER_LABELS = {
     editBtn: 'تغییر آدرس',
     activeBadge: 'فعلی',
     repeatOrder: 'تکرار سفارش',
+    repeatShort: 'تکرار',
     trackOrder: 'پیگیری',
     staffTools: 'ابزار کارکنان',
     noActiveTitle: 'سفارش فعالی وجود ندارد',
@@ -103,6 +107,7 @@ const TRACKER_LABELS = {
   ps: {
     tabCurrent: 'فعال امر',
     tabHistory: 'زما امرونه او پتې',
+    tabHistoryShort: 'امرونه او پتې',
     courier: 'ډرایور',
     gateLandmark: 'د دروازې نښه',
     paymentGate: 'تادیه',
@@ -110,6 +115,7 @@ const TRACKER_LABELS = {
     editBtn: 'پته بدلول',
     activeBadge: 'اوسنی',
     repeatOrder: 'امر تکرارول',
+    repeatShort: 'تکرار',
     trackOrder: 'تعقیب',
     staffTools: 'د کارکوونکو وسیلې',
     noActiveTitle: 'فعال امر نشته',
@@ -119,6 +125,7 @@ const TRACKER_LABELS = {
   en: {
     tabCurrent: 'Current order',
     tabHistory: 'My orders & addresses',
+    tabHistoryShort: 'Orders & addresses',
     courier: 'Courier',
     gateLandmark: 'Landmark',
     paymentGate: 'Payment',
@@ -126,6 +133,7 @@ const TRACKER_LABELS = {
     editBtn: 'Change address',
     activeBadge: 'Active',
     repeatOrder: 'Repeat order',
+    repeatShort: 'Repeat',
     trackOrder: 'Track',
     staffTools: 'Staff tools',
     noActiveTitle: 'No active order',
@@ -226,15 +234,14 @@ export function OrderTrackerView({
       cash_usd: 'USD',
     }[order?.payment_method] || order?.payment_method || 'HesabPay';
 
-  const orderItemsSummary =
-    Array.isArray(order?.items) && order.items.length > 0
-      ? order.items
-          .map((it) => {
-            const label = pickLocalized(it, 'name', lang) || it.name_ru || it.name_en || `#${it.product_id}`;
-            return `${label} × ${toLangDigits(it.qty || 1, lang)}`;
-          })
-          .join(', ')
-      : '';
+  const orderItems = Array.isArray(order?.items)
+    ? order.items.map((it) => ({
+        product_id: it.product_id,
+        label: pickLocalized(it, 'name', lang) || it.name_ru || it.name_en || `#${it.product_id}`,
+        qty: toLangDigits(it.qty || 1, lang),
+        total: Number.isFinite(Number(it.line_total_afn)) && it.line_total_afn != null ? Number(it.line_total_afn) : null,
+      }))
+    : [];
 
   const savedAddresses = [];
   if (address?.nahia) {
@@ -258,22 +265,35 @@ export function OrderTrackerView({
     });
   }
 
+  const orderNo = order ? `#${order.order_no || order.order_number || order.id}` : '';
+  const isTracker = activeTab === 'tracker';
+  const live = Boolean(order && order.status !== 'completed');
+
+  const tabs = [
+    {
+      value: 'tracker',
+      testId: 'express-tab-current-order',
+      label: (
+        <>
+          {live && <span className="ax-trk-live-dot" aria-hidden="true" />}
+          <span>{L.tabCurrent}</span>
+        </>
+      ),
+    },
+    { value: 'profile', testId: 'express-tab-orders-addresses', label: L.tabHistoryShort },
+  ];
+
   return (
     <Modal
       open={open}
       onClose={onClose}
+      className="ax-trk-modal"
       title={
-        activeTab === 'tracker' && order ? (
+        isTracker && order ? (
           <span>
             {ec(lang, 'orderTitle')}{' '}
-            <span
-              dir="ltr"
-              style={{
-                unicodeBidi: 'isolate',
-                fontFamily: "'JetBrains Mono', ui-monospace, monospace",
-              }}
-            >
-              {`#${order.order_no || order.order_number || order.id}`}
+            <span dir="ltr" className="ax-trk-mono">
+              {orderNo}
             </span>
           </span>
         ) : (
@@ -281,265 +301,78 @@ export function OrderTrackerView({
         )
       }
       subtitle={
-        activeTab === 'tracker' && order
-          ? `${getNahiaName(order.nahia, lang)} · ${formatDualDate(order.created_at, lang)}`
-          : `${currentUser?.name || defaultCustomer} · Kabul`
+        isTracker && order ? `${getNahiaName(order.nahia, lang)} · ${formatDualDate(order.created_at, lang)}` : undefined
       }
       dir={dir}
       wide
     >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
-        {/* Unambiguous Separation Tabs: "Текущий заказ" vs "Мои заказы и адреса" (kept outside express-order-tracker so Refresh stays first button inside tracker!) */}
-        <div
-          className="workspace-tabs"
-          role="tablist"
-          style={{
-            margin: 0,
-            width: '100%',
-            display: 'grid',
-            gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-            gap: 4,
-            padding: 3,
-            background: '#F1F3F7',
-            border: '1px solid var(--line, #E4E7EC)',
-            borderRadius: 10,
-          }}
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'tracker'}
-            className={activeTab === 'tracker' ? 'is-active' : ''}
-            onClick={() => switchTab('tracker')}
-            data-testid="express-tab-current-order"
-            style={{
-              width: '100%',
-              minHeight: 36,
-              padding: '6px 10px',
-              borderRadius: 8,
-              border: '1px solid transparent',
-              background: activeTab === 'tracker' ? '#FFFFFF' : 'transparent',
-              color: activeTab === 'tracker' ? 'var(--ink, #111318)' : 'var(--muted, #666C7A)',
-              boxShadow: activeTab === 'tracker' ? '0 1px 3px rgba(15, 23, 42, 0.08)' : 'none',
-              fontWeight: activeTab === 'tracker' ? 600 : 500,
-              fontSize: 13,
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 7,
-              minWidth: 0,
-            }}
-          >
-            {order && order.status !== 'completed' && (
-              <span
-                aria-hidden="true"
-                style={{
-                  width: 7,
-                  height: 7,
-                  borderRadius: '50%',
-                  background: '#059669',
-                  flexShrink: 0,
-                }}
-              />
-            )}
-            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {L.tabCurrent}
-            </span>
-          </button>
+      <div className="ax-trk-view">
+        {/* Tabs live outside express-order-tracker so Refresh stays the first button inside the tracker */}
+        <Segmented
+          className="ax-trk-tabs"
+          ariaLabel={L.tabHistory}
+          value={activeTab}
+          onChange={switchTab}
+          options={tabs}
+        />
 
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'profile'}
-            className={activeTab === 'profile' ? 'is-active' : ''}
-            onClick={() => switchTab('profile')}
-            data-testid="express-tab-orders-addresses"
-            style={{
-              width: '100%',
-              minHeight: 36,
-              padding: '6px 10px',
-              borderRadius: 8,
-              border: '1px solid transparent',
-              background: activeTab === 'profile' ? '#FFFFFF' : 'transparent',
-              color: activeTab === 'profile' ? 'var(--ink, #111318)' : 'var(--muted, #666C7A)',
-              boxShadow: activeTab === 'profile' ? '0 1px 3px rgba(15, 23, 42, 0.08)' : 'none',
-              fontWeight: activeTab === 'profile' ? 600 : 500,
-              fontSize: 13,
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 7,
-              minWidth: 0,
-            }}
-          >
-            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {L.tabHistory}
-            </span>
-            {ordersHistory.length > 0 && (
-              <span
-                style={{
-                  fontSize: 11,
-                  fontWeight: 600,
-                  padding: '1px 6px',
-                  borderRadius: 999,
-                  background: activeTab === 'profile' ? '#F1F3F7' : '#E4E7EC',
-                  color: 'var(--ink-secondary, #3B3F4A)',
-                  fontVariantNumeric: 'tabular-nums',
-                  flexShrink: 0,
-                }}
-              >
-                {toLangDigits(ordersHistory.length, lang)}
-              </span>
-            )}
-          </button>
-        </div>
-
-        {activeTab === 'tracker' ? (
+        {isTracker ? (
           order ? (
             /* LIVE ORDER TRACKER */
-            <div
-              className="ax-tracker-view"
-              data-testid="express-order-tracker"
-              style={{ display: 'flex', flexDirection: 'column', gap: 11 }}
-            >
-              {/* Status Header + 5-Step Progress Track (first button MUST remain Refresh) */}
-              <div
-                className="data-panel"
-                style={{
-                  background: '#FFFFFF',
-                  border: '1px solid var(--line, #E4E7EC)',
-                  borderRadius: 12,
-                  padding: '12px 16px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 11,
-                }}
-              >
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'flex-start',
-                    justifyContent: 'space-between',
-                    gap: 12,
-                    flexWrap: 'wrap',
-                  }}
-                >
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
-                    <div>
-                      <Badge tone={order.status === 'completed' ? 'emerald' : 'sky'}>
-                        {formatOrderStatus(order.status, lang)}
-                      </Badge>
-                    </div>
-                    <div
-                      style={{
-                        fontSize: 18,
-                        fontWeight: 700,
-                        letterSpacing: '-0.02em',
-                        color: 'var(--ink, #111318)',
-                        fontVariantNumeric: 'tabular-nums',
-                        lineHeight: 1.25,
-                      }}
-                    >
-                      {order.status === 'completed' || order.status === 'delivered'
-                        ? ec(lang, 'etaDelivered')
-                        : ec(lang, 'etaArriving', { eta: toLangDigits(order.eta_minutes || 14, lang) })}
-                    </div>
+            <div className="ax-tracker-view ax-trk-tracker" data-testid="express-order-tracker">
+              <section className="ax-trk-head">
+                <div className="ax-trk-head-text">
+                  <Badge tone={order.status === 'completed' ? 'emerald' : 'sky'}>
+                    {formatOrderStatus(order.status, lang)}
+                  </Badge>
+                  <div className="ax-trk-eta">
+                    {order.status === 'completed' || order.status === 'delivered'
+                      ? ec(lang, 'etaDelivered')
+                      : ec(lang, 'etaArriving', { eta: toLangDigits(order.eta_minutes || 14, lang) })}
                   </div>
-
-                  <button
-                    type="button"
-                    className="button secondary small"
-                    onClick={manualRefresh}
-                    disabled={refreshing}
-                    style={{
-                      minHeight: 34,
-                      borderRadius: 8,
-                      border: '1px solid var(--line, #E4E7EC)',
-                      background: '#FFFFFF',
-                      color: 'var(--ink-secondary, #3B3F4A)',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 6,
-                      flexShrink: 0,
-                    }}
-                  >
-                    <RefreshIcon />
-                    {ec(lang, 'refreshStatus')}
-                  </button>
                 </div>
-
-                <div
-                  className="ax-progress-steps"
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(5, minmax(0, 1fr))',
-                    gap: 6,
-                  }}
+                <button
+                  type="button"
+                  className="ax-trk-refresh"
+                  onClick={manualRefresh}
+                  disabled={refreshing}
+                  aria-label={ec(lang, 'refreshStatus')}
+                  title={ec(lang, 'refreshStatus')}
                 >
-                  {ORDER_STEPS.map((st, idx) => {
-                    const done = idx <= activeIdx;
-                    return (
-                      <div
-                        key={st.id}
-                        className={`ax-step-col ${done ? 'is-done' : ''}`}
-                        style={{
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: 5,
-                          fontSize: 11,
-                          color: done ? 'var(--ink, #111318)' : 'var(--muted, #666C7A)',
-                          fontWeight: done ? 600 : 500,
-                          minWidth: 0,
-                        }}
-                      >
-                        <div
-                          className="ax-step-bar"
-                          style={{
-                            height: 5,
-                            borderRadius: 99,
-                            background: done ? 'var(--cobalt, #2563EB)' : 'var(--line, #E4E7EC)',
-                          }}
-                        />
-                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {ec(lang, st.key)}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
+                  <RefreshIcon />
+                </button>
+              </section>
 
-              {/* 2026 Studio Cartography Kabul Route SVG (Compact 4:1) */}
-              <div
-                className="ax-track-map"
-                style={{
-                  position: 'relative',
-                  borderRadius: 12,
-                  border: '1px solid var(--line, #E4E7EC)',
-                  background: '#F3F4F8',
-                  overflow: 'hidden',
-                }}
-              >
-                <svg
-                  viewBox="0 0 460 112"
-                  dir="ltr"
-                  style={{ direction: 'ltr', width: '100%', height: 'auto', display: 'block' }}
-                  className="ax-track-map-svg"
-                >
+              <ol className="ax-progress-steps ax-trk-steps" aria-label={ec(lang, 'orderTitle')}>
+                {ORDER_STEPS.map((st, idx) => {
+                  const done = idx <= activeIdx;
+                  return (
+                    <li
+                      key={st.id}
+                      className={`ax-step-col ${done ? 'is-done' : ''} ${idx === activeIdx ? 'is-current' : ''}`}
+                      aria-current={idx === activeIdx ? 'step' : undefined}
+                    >
+                      <span className="ax-step-bar" aria-hidden="true" />
+                      <span className="ax-trk-step-label">{ec(lang, st.key)}</span>
+                    </li>
+                  );
+                })}
+              </ol>
+
+              {/* Kabul route map */}
+              <div className="ax-track-map ax-trk-map" aria-hidden="true">
+                <svg viewBox="0 0 460 112" dir="ltr" className="ax-track-map-svg">
                   <rect width="460" height="112" fill="#F3F4F8" />
                   <rect x="34" y="13" width="98" height="32" rx="6" fill="#E9ECF2" />
                   <rect x="284" y="62" width="116" height="32" rx="6" fill="#E9ECF2" />
-                  {/* Kabul River */}
                   <path
                     d="M-4 97C95 89 190 104 298 92C372 84 426 80 466 84V101C386 98 298 109 188 105C100 102 36 105 -4 109Z"
                     fill="#DBEAFE"
                     stroke="#BFDBFE"
                     strokeWidth="0.8"
                   />
-                  {/* Major Roads */}
                   <path d="M0 56H460M160 0V112M318 0V112" stroke="#E2E6EE" strokeWidth="7.6" />
                   <path d="M0 56H460M160 0V112M318 0V112" stroke="#FFFFFF" strokeWidth="5.2" />
-                  {/* Delivery Route */}
                   <path
                     d="M74 86L160 56H318L384 31"
                     stroke="#2563EB"
@@ -548,14 +381,11 @@ export function OrderTrackerView({
                     strokeLinecap="round"
                     fill="none"
                   />
-                  {/* Store Pin (#2563EB Cobalt) */}
                   <circle cx="74" cy="86" r="7.5" fill="#2563EB" stroke="#FFFFFF" strokeWidth="1.8" />
                   <circle cx="74" cy="86" r="2.6" fill="#FFFFFF" />
-                  {/* Destination Gate Pin (#FF335F Electric Coral) */}
                   <circle cx="384" cy="31" r="11.5" fill="#FF335F" fillOpacity="0.16" />
                   <circle cx="384" cy="31" r="7.5" fill="#FF335F" stroke="#FFFFFF" strokeWidth="2" />
                   <circle cx="384" cy="31" r="2.4" fill="#FFFFFF" />
-                  {/* Live Courier Marker (#18181B Carbon Obsidian) */}
                   <circle
                     cx={activeIdx === 0 ? 74 : activeIdx === 1 ? 160 : activeIdx === 2 ? 270 : 366}
                     cy={activeIdx === 0 ? 86 : activeIdx === 1 ? 56 : activeIdx === 2 ? 56 : 35}
@@ -573,254 +403,128 @@ export function OrderTrackerView({
                 </svg>
               </div>
 
-              {/* Concise Courier & Order Details */}
-              <div
-                className="data-panel"
-                style={{
-                  background: '#FFFFFF',
-                  border: '1px solid var(--line, #E4E7EC)',
-                  borderRadius: 12,
-                  overflow: 'hidden',
-                }}
-              >
-                <div className="report-rows" style={{ padding: '2px 16px' }}>
-                  <div
-                    style={{
-                      padding: '8px 0',
-                      borderBottom: '1px solid var(--line-subtle, #EEF0F4)',
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'baseline',
-                      gap: 16,
-                      fontSize: 13,
-                    }}
-                  >
-                    <span style={{ color: 'var(--muted, #666C7A)', flexShrink: 0 }}>{L.courier}</span>
-                    <span
-                      style={{
-                        color: 'var(--ink, #111318)',
-                        fontWeight: 500,
-                        fontVariantNumeric: 'tabular-nums',
-                        textAlign: 'end',
-                      }}
-                    >
-                      {courierName} · {ec(lang, 'halalSealLabel', { seal: sealCode })}
-                    </span>
-                  </div>
-
-                  <div
-                    style={{
-                      padding: '8px 0',
-                      borderBottom: '1px solid var(--line-subtle, #EEF0F4)',
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'baseline',
-                      gap: 16,
-                      fontSize: 13,
-                    }}
-                  >
-                    <span style={{ color: 'var(--muted, #666C7A)', flexShrink: 0 }}>{L.gateLandmark}</span>
-                    <span style={{ color: 'var(--ink, #111318)', textAlign: 'end', overflowWrap: 'anywhere' }}>
-                      {getNahiaName(order.nahia, lang)} · {order.landmark_text}
-                    </span>
-                  </div>
-
-                  {orderItemsSummary && (
-                    <div
-                      style={{
-                        padding: '8px 0',
-                        borderBottom: '1px solid var(--line-subtle, #EEF0F4)',
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'baseline',
-                        gap: 16,
-                        fontSize: 13,
-                      }}
-                    >
-                      <span style={{ color: 'var(--muted, #666C7A)', flexShrink: 0 }}>{L.itemsRow}</span>
-                      <span style={{ color: 'var(--ink, #111318)', textAlign: 'end', overflowWrap: 'anywhere' }}>
-                        {orderItemsSummary}
-                      </span>
-                    </div>
-                  )}
-
-                  <div
-                    style={{
-                      padding: '8px 0',
-                      borderBottom: 0,
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'baseline',
-                      gap: 16,
-                      fontSize: 13,
-                    }}
-                  >
-                    <span style={{ color: 'var(--muted, #666C7A)', flexShrink: 0 }}>{L.paymentGate}</span>
-                    <span
-                      style={{
-                        color: isCash ? 'var(--ink, #111318)' : '#059669',
-                        fontWeight: 600,
-                        fontVariantNumeric: 'tabular-nums',
-                        textAlign: 'end',
-                      }}
-                    >
-                      {isCash
-                        ? ec(lang, 'cashNoteGate', {
-                            total: formatAfn(order.total_afn, lang),
-                            change: formatAfn(order.courier_change_afn || 0, lang),
-                          })
-                        : ec(lang, 'paidDigitalGate', {
-                            method: paymentMethodDisplay,
-                            seal: sealCode,
-                          })}
-                    </span>
-                  </div>
+              {/* Courier & delivery facts: flat rows separated by hairlines */}
+              <dl className="ax-trk-rows">
+                <div className="ax-trk-row">
+                  <dt>{L.courier}</dt>
+                  <dd>
+                    {courierName} · {ec(lang, 'halalSealLabel', { seal: sealCode })}
+                  </dd>
                 </div>
-              </div>
+                <div className="ax-trk-row">
+                  <dt>{L.gateLandmark}</dt>
+                  <dd>
+                    {getNahiaName(order.nahia, lang)}
+                    {order.landmark_text ? ` · ${order.landmark_text}` : ''}
+                  </dd>
+                </div>
+                <div className="ax-trk-row">
+                  <dt>{L.paymentGate}</dt>
+                  <dd className={isCash ? '' : 'is-paid'}>
+                    {isCash
+                      ? ec(lang, 'cashNoteGate', {
+                          total: formatAfn(order.total_afn, lang),
+                          change: formatAfn(order.courier_change_afn || 0, lang),
+                        })
+                      : ec(lang, 'paidDigitalGate', {
+                          method: paymentMethodDisplay,
+                          seal: sealCode,
+                        })}
+                  </dd>
+                </div>
+              </dl>
+
+              {orderItems.length > 0 && (
+                <section className="ax-trk-items">
+                  <h3 className="ax-trk-sec-title">{L.itemsRow}</h3>
+                  <ul className="ax-trk-item-list">
+                    {orderItems.map((it, i) => (
+                      <li key={`${it.product_id ?? i}-${i}`} className="ax-trk-item">
+                        <span className="ax-trk-item-name">{it.label}</span>
+                        <span className="ax-trk-item-qty">× {it.qty}</span>
+                        {it.total != null && (
+                          <bdi dir={afnDir} className="ax-trk-item-sum">
+                            {formatAfn(it.total, lang)}
+                          </bdi>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
 
               {callToast && (
-                <div className="notice success" dir="ltr" style={{ margin: 0, fontVariantNumeric: 'tabular-nums' }}>
+                <div className="notice success ax-trk-toast" dir="ltr">
                   {callToast}
                 </div>
               )}
 
-              {/* Customer Courier Actions */}
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              <div className="ax-trk-actions">
                 <a
                   href={`tel:${order.courier_phone || '+93708421904'}`}
-                  className="button secondary small"
+                  className="button secondary ax-trk-btn"
                   onClick={(e) => {
                     e.preventDefault();
                     setCallToast(ec(lang, 'phoneCopied'));
                   }}
-                  style={{
-                    minHeight: 36,
-                    borderRadius: 8,
-                    border: '1px solid var(--line, #E4E7EC)',
-                    background: '#FFFFFF',
-                    color: 'var(--ink-secondary, #3B3F4A)',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    textDecoration: 'none',
-                  }}
                 >
                   <PhoneIcon />
-                  {ec(lang, 'callCourier')}
+                  <span>{ec(lang, 'callCourier')}</span>
                 </a>
-
                 <a
-                  href={`https://wa.me/93708421904?text=${encodeURIComponent(
-                    `TezMarket #${order.order_no || order.order_number || order.id}`
-                  )}`}
+                  href={`https://wa.me/93708421904?text=${encodeURIComponent(`TezMarket ${orderNo}`)}`}
                   target="_blank"
                   rel="noreferrer"
-                  className="button secondary small"
-                  style={{
-                    minHeight: 36,
-                    borderRadius: 8,
-                    border: '1px solid var(--line, #E4E7EC)',
-                    background: '#FFFFFF',
-                    color: 'var(--ink-secondary, #3B3F4A)',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    textDecoration: 'none',
-                  }}
+                  className="button secondary ax-trk-btn"
                 >
                   <MessageIcon />
-                  {ec(lang, 'whatsappCourier')}
+                  <span>{ec(lang, 'whatsappCourier')}</span>
                 </a>
-
-                {typeof onRepeatOrder === 'function' && (
-                  <button
-                    type="button"
-                    className="button secondary small"
-                    onClick={() => onRepeatOrder(order)}
-                    data-testid="express-tracker-repeat-btn"
-                    style={{
-                      minHeight: 36,
-                      borderRadius: 8,
-                      border: '1px solid var(--line, #E4E7EC)',
-                      background: '#FFFFFF',
-                      color: 'var(--ink, #111318)',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 6,
-                      marginInlineStart: 'auto',
-                    }}
-                  >
-                    <RepeatIcon />
-                    {L.repeatOrder}
-                  </button>
-                )}
               </div>
 
-              {/* Staff-Only Operational Cross-Jumps (Never shown to regular customers/guests) */}
-              {isStaff && typeof onSwitchWorkspace === 'function' && (
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    flexWrap: 'wrap',
-                    gap: 8,
-                    paddingTop: 12,
-                    borderTop: '1px dashed var(--line, #E4E7EC)',
-                  }}
-                >
-                  <span
-                    style={{
-                      fontSize: 11.5,
-                      fontWeight: 600,
-                      letterSpacing: '0.03em',
-                      textTransform: 'uppercase',
-                      color: 'var(--muted, #666C7A)',
-                    }}
+              {typeof onRepeatOrder === 'function' && (
+                <div className="ax-trk-actions ax-trk-actions--single">
+                  <button
+                    type="button"
+                    className="button secondary ax-trk-btn"
+                    onClick={() => onRepeatOrder(order)}
+                    data-testid="express-tracker-repeat-btn"
                   >
-                    {L.staffTools}
-                  </span>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                    <RepeatIcon />
+                    <span>{L.repeatOrder}</span>
+                  </button>
+                </div>
+              )}
+
+              {/* Staff-only operational cross-jumps (never shown to customers/guests) */}
+              {isStaff && typeof onSwitchWorkspace === 'function' && (
+                <section className="ax-trk-staff">
+                  <h3 className="ax-trk-sec-title">{L.staffTools}</h3>
+                  <div className="ax-trk-actions">
                     <button
                       type="button"
-                      className="button secondary small"
+                      className="button secondary ax-trk-btn"
                       onClick={() => {
                         onClose();
                         onSwitchWorkspace('pos');
                       }}
                       data-testid="express-open-in-pos-btn"
-                      style={{
-                        minHeight: 32,
-                        borderRadius: 8,
-                        border: '1px solid var(--line, #E4E7EC)',
-                        background: '#F7F8FA',
-                        color: 'var(--ink-secondary, #3B3F4A)',
-                        fontSize: 12,
-                      }}
                     >
                       {ec(lang, 'openInPosBtn')}
                     </button>
                     <button
                       type="button"
-                      className="button secondary small"
+                      className="button secondary ax-trk-btn"
                       onClick={() => {
                         onClose();
                         onSwitchWorkspace('courier');
                       }}
                       data-testid="express-open-in-courier-btn"
-                      style={{
-                        minHeight: 32,
-                        borderRadius: 8,
-                        border: '1px solid var(--line, #E4E7EC)',
-                        background: '#F7F8FA',
-                        color: 'var(--ink-secondary, #3B3F4A)',
-                        fontSize: 12,
-                      }}
                     >
                       {ec(lang, 'openInCourierBtn')}
                     </button>
                   </div>
-                </div>
+                </section>
               )}
             </div>
           ) : (
@@ -828,354 +532,100 @@ export function OrderTrackerView({
               title={L.noActiveTitle}
               subtitle={L.noActiveSub}
               action={
-                <button
-                  type="button"
-                  className="button secondary small"
-                  onClick={() => switchTab('profile')}
-                >
+                <button type="button" className="button secondary ax-trk-btn" onClick={() => switchTab('profile')}>
                   {L.viewHistoryBtn}
                 </button>
               }
             />
           )
         ) : (
-          /* MY ORDERS & ADDRESSES VIEW — Zero Duplicate Language/2G Controls + 1-Click Repeat Order */
-          <div
-            className="ax-profile-view"
-            data-testid="express-profile-view"
-            style={{ display: 'flex', flexDirection: 'column', gap: 16 }}
-          >
-            {/* Clean Customer Summary Header */}
-            <div
-              className="data-panel account-summary"
-              style={{
-                background: '#FFFFFF',
-                border: '1px solid var(--line, #E4E7EC)',
-                borderRadius: 12,
-                padding: '15px 18px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                flexWrap: 'wrap',
-                gap: 12,
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 13, minWidth: 0 }}>
-                <div
-                  className="profile-avatar"
-                  style={{
-                    width: 44,
-                    height: 44,
-                    borderRadius: '50%',
-                    background: '#FFF1F4',
-                    border: '1px solid #FECDD3',
-                    color: 'var(--brand-accent, #FF335F)',
-                    display: 'grid',
-                    placeItems: 'center',
-                    fontSize: 14,
-                    fontWeight: 700,
-                    flexShrink: 0,
-                  }}
-                >
-                  {getInitials(currentUser?.name || defaultCustomer)}
-                </div>
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ fontSize: 15.5, fontWeight: 600, color: 'var(--ink, #111318)', lineHeight: 1.3 }}>
-                    {currentUser?.name || defaultCustomer}
-                  </div>
-                  <div style={{ fontSize: 12.5, color: 'var(--muted, #666C7A)', marginTop: 2 }}>
-                    <span
-                      dir="ltr"
-                      style={{
-                        fontFamily: "'JetBrains Mono', ui-monospace, monospace",
-                        fontSize: 12,
-                        fontVariantNumeric: 'tabular-nums',
-                        unicodeBidi: 'isolate',
-                      }}
-                    >
-                      {customerPhoneDisplay}
-                    </span>{' '}
-                    · HesabPay
-                  </div>
-                </div>
+          /* MY ORDERS & ADDRESSES */
+          <div className="ax-profile-view ax-trk-profile" data-testid="express-profile-view">
+            <section className="ax-trk-account">
+              <div className="ax-trk-avatar" aria-hidden="true">
+                {getInitials(currentUser?.name || defaultCustomer)}
               </div>
+              <div className="ax-trk-account-text">
+                <strong>{currentUser?.name || defaultCustomer}</strong>
+                <span dir="ltr" className="ax-trk-mono">
+                  {customerPhoneDisplay}
+                </span>
+              </div>
+            </section>
 
-              {order && (
+            <section className="ax-trk-section">
+              <div className="ax-trk-sec-head">
+                <h3 className="ax-trk-sec-title">{ec(lang, 'savedLandmarks')}</h3>
                 <button
                   type="button"
-                  className="button secondary small"
-                  onClick={() => switchTab('tracker')}
-                  style={{
-                    minHeight: 34,
-                    borderRadius: 8,
-                    border: '1px solid #BFDBFE',
-                    background: '#EFF6FF',
-                    color: '#1E40AF',
-                    fontSize: 12.5,
-                    fontWeight: 600,
-                    flexShrink: 0,
-                  }}
-                >
-                  {L.tabCurrent} ·{' '}
-                  <span dir="ltr" style={{ unicodeBidi: 'isolate', fontFamily: "'JetBrains Mono', ui-monospace, monospace" }}>
-                    #{order.order_no || order.order_number || order.id}
-                  </span>
-                </button>
-              )}
-            </div>
-
-            {/* Saved Landmarks / Delivery Addresses */}
-            <div
-              className="data-panel"
-              style={{
-                background: '#FFFFFF',
-                border: '1px solid var(--line, #E4E7EC)',
-                borderRadius: 12,
-                overflow: 'hidden',
-              }}
-            >
-              <div
-                className="data-toolbar"
-                style={{
-                  padding: '12px 18px',
-                  borderBottom: '1px solid var(--line, #E4E7EC)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 12,
-                }}
-              >
-                <div className="toolbar-title">
-                  <strong style={{ fontSize: 13.5, color: 'var(--ink, #111318)' }}>
-                    {ec(lang, 'savedLandmarks')}
-                  </strong>
-                </div>
-                <button
-                  type="button"
-                  className="text-button"
+                  className="ax-trk-link"
                   onClick={() => {
                     onClose();
                     onOpenAddress();
                   }}
-                  style={{ color: 'var(--cobalt, #2563EB)', fontSize: 12.5, fontWeight: 600, whiteSpace: 'nowrap' }}
                 >
                   {L.editBtn}
                 </button>
               </div>
-              <div className="report-rows" style={{ padding: '2px 18px' }}>
-                {savedAddresses.map((addr, idx) => (
-                  <div
-                    key={addr.id}
-                    onClick={() => {
-                      onClose();
-                      onOpenAddress();
-                    }}
-                    style={{
-                      padding: '11px 0',
-                      borderBottom: idx < savedAddresses.length - 1 ? '1px solid var(--line-subtle, #EEF0F4)' : 0,
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'baseline',
-                      flexWrap: 'wrap',
-                      gap: 8,
-                      fontSize: 13,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
-                      <strong style={{ color: 'var(--ink, #111318)', fontWeight: 600 }}>{addr.name}</strong>
-                      {addr.isActive && (
-                        <span
-                          style={{
-                            fontSize: 11,
-                            fontWeight: 600,
-                            padding: '1px 6px',
-                            borderRadius: 5,
-                            background: '#FFF1F4',
-                            color: 'var(--brand-accent, #FF335F)',
-                          }}
-                        >
-                          {L.activeBadge}
-                        </span>
-                      )}
-                    </div>
-                    <span
-                      style={{
-                        color: 'var(--muted, #666C7A)',
-                        fontSize: 12.5,
-                        textAlign: 'end',
-                        overflowWrap: 'anywhere',
-                      }}
-                    >
-                      {addr.landmark}
+              <ul className="ax-trk-addr-list">
+                {savedAddresses.map((addr) => (
+                  <li key={addr.id} className="ax-trk-addr">
+                    <span className="ax-trk-addr-name">
+                      <strong>{addr.name}</strong>
+                      {addr.isActive && <span className="ax-trk-chip">{L.activeBadge}</span>}
                     </span>
-                  </div>
+                    {addr.landmark && <span className="ax-trk-addr-landmark">{addr.landmark}</span>}
+                  </li>
                 ))}
+              </ul>
+            </section>
+
+            <section className="ax-trk-section">
+              <div className="ax-trk-sec-head">
+                <h3 className="ax-trk-sec-title">{ec(lang, 'ordersHistory')}</h3>
+                <span className="ax-trk-count">{toLangDigits(ordersHistory.length, lang)}</span>
               </div>
-            </div>
-
-            {/* Order History with 1-Click "Повторить заказ" */}
-            <div
-              className="data-panel"
-              style={{
-                background: '#FFFFFF',
-                border: '1px solid var(--line, #E4E7EC)',
-                borderRadius: 12,
-                overflow: 'hidden',
-              }}
-            >
-              <div
-                className="data-toolbar"
-                style={{
-                  padding: '12px 18px',
-                  borderBottom: '1px solid var(--line, #E4E7EC)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 12,
-                }}
-              >
-                <div className="toolbar-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <strong style={{ fontSize: 13.5, color: 'var(--ink, #111318)' }}>
-                    {ec(lang, 'ordersHistory')}
-                  </strong>
-                  <span
-                    style={{
-                      fontSize: 11,
-                      fontWeight: 600,
-                      color: 'var(--muted, #666C7A)',
-                      background: '#EEF0F5',
-                      padding: '3px 8px',
-                      borderRadius: 6,
-                      fontVariantNumeric: 'tabular-nums',
-                    }}
-                  >
-                    {toLangDigits(ordersHistory.length, lang)}
-                  </span>
-                </div>
-              </div>
-
-              {ordersHistory.length === 0 ? (
-                <EmptyState title={ec(lang, 'noOrdersYet')} compact />
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column' }}>
-                  {ordersHistory.map((ord, idx) => (
-                    <div
-                      key={ord.id}
-                      onClick={() => {
-                        onSelectOrder(ord);
-                        switchTab('tracker');
-                      }}
-                      style={{
-                        padding: '13px 18px',
-                        borderBottom: idx < ordersHistory.length - 1 ? '1px solid var(--line-subtle, #EEF0F4)' : 0,
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        flexWrap: 'wrap',
-                        gap: 12,
-                        cursor: 'pointer',
-                      }}
-                    >
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0, flex: '1 1 200px' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                          <strong
-                            dir="ltr"
-                            style={{
-                              unicodeBidi: 'isolate',
-                              fontFamily: "'JetBrains Mono', ui-monospace, monospace",
-                              fontSize: 13,
-                              color: 'var(--ink, #111318)',
-                            }}
-                          >
-                            {`#${ord.order_no || ord.order_number || ord.id}`}
-                          </strong>
-                          <Badge tone={ord.status === 'completed' ? 'emerald' : 'sky'}>
-                            {formatOrderStatus(ord.status, lang)}
-                          </Badge>
-                        </div>
-                        <div style={{ fontSize: 12.5, color: 'var(--muted, #666C7A)' }}>
-                          {getNahiaName(ord.nahia, lang)} · {formatDualDate(ord.created_at, lang)}
-                        </div>
-                      </div>
-
-                      <div
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          flexWrap: 'wrap',
-                          gap: 8,
-                          flexShrink: 0,
-                          marginInlineStart: 'auto',
-                        }}
-                      >
-                        <strong
-                          style={{
-                            fontSize: 14,
-                            fontWeight: 700,
-                            color: 'var(--ink, #111318)',
-                            fontVariantNumeric: 'tabular-nums',
-                            whiteSpace: 'nowrap',
-                          }}
-                        >
-                          <bdi dir={afnDir}>{formatAfn(ord.total_afn, lang)}</bdi>
-                        </strong>
-
+              <DataCardList empty={{ title: ec(lang, 'noOrdersYet') }} label={ec(lang, 'ordersHistory')}>
+                {ordersHistory.map((ord) => (
+                  <DataCard
+                    key={ord.id}
+                    title={
+                      <span dir="ltr" className="ax-trk-mono">
+                        {`#${ord.order_no || ord.order_number || ord.id}`}
+                      </span>
+                    }
+                    subtitle={`${getNahiaName(ord.nahia, lang)} · ${formatDualDate(ord.created_at, lang)}`}
+                    status={{ label: formatOrderStatus(ord.status, lang), tone: ord.status === 'completed' ? 'success' : 'info' }}
+                    amount={<bdi dir={afnDir}>{formatAfn(ord.total_afn, lang)}</bdi>}
+                    actions={
+                      <>
                         <button
                           type="button"
-                          className="button secondary small"
-                          onClick={(e) => {
-                            e.stopPropagation();
+                          className="button secondary ax-trk-btn"
+                          onClick={() => {
                             onSelectOrder(ord);
                             switchTab('tracker');
-                          }}
-                          style={{
-                            minHeight: 32,
-                            borderRadius: 8,
-                            padding: '0 10px',
-                            fontSize: 12,
-                            fontWeight: 600,
-                            border: '1px solid var(--line, #E4E7EC)',
-                            background: '#FFFFFF',
-                            color: 'var(--ink-secondary, #3B3F4A)',
                           }}
                         >
                           {L.trackOrder}
                         </button>
-
                         {typeof onRepeatOrder === 'function' && (
                           <button
                             type="button"
-                            className="button primary small"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onRepeatOrder(ord);
-                            }}
+                            className="button primary ax-trk-btn"
+                            onClick={() => onRepeatOrder(ord)}
                             data-testid={`express-repeat-order-${ord.id}`}
-                            style={{
-                              minHeight: 32,
-                              borderRadius: 8,
-                              padding: '0 11px',
-                              fontSize: 12,
-                              fontWeight: 600,
-                              background: 'var(--brand, #18181B)',
-                              borderColor: 'var(--brand, #18181B)',
-                              color: '#FFFFFF',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: 5,
-                            }}
                           >
                             <RepeatIcon />
-                            <span>{L.repeatOrder}</span>
+                            <span>{L.repeatShort}</span>
                           </button>
                         )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+                      </>
+                    }
+                  />
+                ))}
+              </DataCardList>
+            </section>
           </div>
         )}
       </div>

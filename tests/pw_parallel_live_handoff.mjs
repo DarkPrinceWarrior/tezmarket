@@ -139,7 +139,7 @@ try {
 
   // Configure Kabul gate address & Mahram toggle
   await customerPage.locator('[data-testid="express-address-trigger"]').click();
-  await customerPage.locator('[data-testid="express-nahia-Shahr-e-Naw"]').click();
+  await customerPage.locator('[data-testid="express-nahia-select"] select').selectOption('Shahr-e-Naw', { force: true });
   await customerPage.locator('[data-testid="express-landmark-input"]').fill('دروازه مسجد حاجی یعقوب، دروازه سبز');
   const mahramCheckbox = customerPage.locator('[data-testid="express-mahram-toggle"]');
   if (!(await mahramCheckbox.isChecked())) {

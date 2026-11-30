@@ -6,7 +6,16 @@ import {
   pickLocalized,
   toPersianDigits,
 } from '../../api.js';
-import { Badge, EmptyState, Modal } from '../../components/SharedUI.jsx';
+import {
+  Badge,
+  DataCard,
+  DataCardList,
+  EmptyState,
+  Modal,
+  Segmented,
+  StatStrip,
+} from '../../components/SharedUI.jsx';
+import { Feedback, Mono, PanelFilters, PanelHeader, useIsPhone } from './panelKit.jsx';
 import { createPosT } from './posLocale.js';
 import { playScannerBeep } from './sound.js';
 
@@ -44,7 +53,7 @@ const PHARMACY_UI = {
     substitutesShortBtn: 'Аналоги',
     expiredTag: 'Просрочена',
     daysLeft: 'дн.',
-    afdaBlockedPrefix: 'Блокировка AFDA (409)',
+    afdaBlockedPrefix: 'Блокировка AFDA',
     noBatchesTitle: 'Партий лекарств нет',
     noBatchesSub: 'Выберите аптеку в списке точек сверху.',
     noFilteredTitle: 'Совпадений не найдено',
@@ -95,7 +104,7 @@ const PHARMACY_UI = {
     substitutesShortBtn: 'جایگزین‌ها',
     expiredTag: 'تاریخ‌گذشته',
     daysLeft: 'روز',
-    afdaBlockedPrefix: 'بندش AFDA (۴۰۹)',
+    afdaBlockedPrefix: 'بندش AFDA',
     noBatchesTitle: 'بچ دوایی یافت نشد',
     noBatchesSub: 'شعبه دواخانه را از نوار بالا انتخاب کنید.',
     noFilteredTitle: 'موردی یافت نشد',
@@ -146,7 +155,7 @@ const PHARMACY_UI = {
     substitutesShortBtn: 'بدیلونه',
     expiredTag: 'وخت تېر',
     daysLeft: 'ورځې',
-    afdaBlockedPrefix: 'د AFDA بندیز (۴۰۹)',
+    afdaBlockedPrefix: 'د AFDA بندیز',
     noBatchesTitle: 'د درملو ډلې نشته',
     noBatchesSub: 'له پورته لیست څخه درملتون وټاکئ.',
     noFilteredTitle: 'هېڅ پایله ونه موندل شوه',
@@ -197,7 +206,7 @@ const PHARMACY_UI = {
     substitutesShortBtn: 'Substitutes',
     expiredTag: 'Expired',
     daysLeft: 'd',
-    afdaBlockedPrefix: 'AFDA Block (409)',
+    afdaBlockedPrefix: 'AFDA Block',
     noBatchesTitle: 'No medicine batches',
     noBatchesSub: 'Choose a pharmacy store from the top store selector.',
     noFilteredTitle: 'No matching batches',
@@ -242,62 +251,12 @@ const MONO_TEXT_STYLE = {
   fontVariantNumeric: 'tabular-nums',
 };
 
-const HEADER_BTN_STYLE = {
-  minHeight: 38,
-  height: 38,
-  paddingBlock: 0,
-};
-
-const TOOLBAR_STYLE = {
-  padding: '16px 20px',
-  gap: 12,
-  alignItems: 'center',
-};
-
-const SEARCH_BOX_STYLE = {
-  minHeight: 38,
-  height: 38,
-  minWidth: 'min(100%, 300px)',
-  maxWidth: 380,
-  flex: '1 1 300px',
-};
-
-const TABS_TRACK_STYLE = {
-  minHeight: 38,
-  padding: 3,
-  alignItems: 'center',
-};
-
-const TAB_BTN_STYLE = {
-  minHeight: 30,
-  padding: '4px 12px',
-};
-
 const ROW_ACTIONS_STYLE = {
   display: 'inline-flex',
   alignItems: 'center',
   justifyContent: 'flex-end',
   gap: 8,
 };
-
-function SearchIcon() {
-  return (
-    <svg
-      width="16"
-      height="16"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <circle cx="11" cy="11" r="8" />
-      <path d="m21 21-4.3-4.3" />
-    </svg>
-  );
-}
 
 function fmtCount(val, lang) {
   const s = String(val ?? 0);
@@ -334,6 +293,7 @@ export function PharmacyAfdaPanel({
   const [blockedError, setBlockedError] = useState('');
   const [successNote, setSuccessNote] = useState('');
   const [dispensingKey, setDispensingKey] = useState('');
+  const isPhone = useIsPhone();
 
   const [scanModalOpen, setScanModalOpen] = useState(false);
   const [barcodeInput, setBarcodeInput] = useState('');
@@ -534,51 +494,91 @@ export function PharmacyAfdaPanel({
     });
   }, [allBatches, bucketFilter, batchSearch]);
 
-  return (
-    <div className="overview-page" style={{ display: 'grid', gap: 20, minWidth: 0 }}>
-      <section
-        className="page-intro"
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: '12px 16px',
-          marginBottom: 0,
-        }}
+  const expiryMeta = (b) => ({
+    tone:
+      b.is_expired || b.bucket === 'expired'
+        ? 'danger'
+        : b.bucket === '30d' || b.bucket === '60d'
+          ? 'warning'
+          : 'success',
+    label: b.days_to_expiry < 0 ? ui.expiredTag : `${fmtCount(b.days_to_expiry, lang)} ${ui.daysLeft}`,
+  });
+
+  const dispenseButtons = (item, keyPrefix) => (
+    <>
+      {item.blisters_per_pack > 1 && (
+        <button
+          type="button"
+          className="button secondary small"
+          disabled={Boolean(dispensingKey)}
+          onClick={() => handleQuickDispense(item, 'blister')}
+        >
+          {dispensingKey === `${keyPrefix}-${item.id}-blister` ? '…' : ui.oneBlister}
+        </button>
+      )}
+      <button
+        type="button"
+        className="button primary small"
+        disabled={Boolean(dispensingKey)}
+        onClick={() => handleQuickDispense(item, 'pack')}
       >
-        <h1 style={{ margin: 0, lineHeight: 1.2 }}>{ui.pageTitle}</h1>
-        <div className="toolbar-actions" style={{ flexWrap: 'wrap', gap: 10 }}>
-          <button
-            type="button"
-            className="button primary"
-            style={HEADER_BTN_STYLE}
-            onClick={() => {
-              setBarcodeInput(validPreset.code);
-              setScanModalOpen(true);
-              setScanModalResult(null);
-            }}
-          >
-            {ui.checkBarcodeBtn}
-          </button>
-        </div>
-      </section>
+        {dispensingKey === `${keyPrefix}-${item.id}-pack` ? '…' : ui.dispenseBtn}
+      </button>
+    </>
+  );
+
+  const batchActions = (b) => {
+    if (b.is_expired) {
+      return b.inn_generic ? (
+        <button
+          type="button"
+          className="button secondary small"
+          onClick={() => handleInnSearch(b.inn_generic)}
+        >
+          {ui.substitutesShortBtn}
+        </button>
+      ) : null;
+    }
+    if (Number(b.qty_packs || 0) <= 0) return null;
+    return dispenseButtons(b, 'b');
+  };
+
+  const substituteActions = (s) =>
+    Number(s.stock_qty || 0) <= 0 ? null : dispenseButtons(s, 'p');
+
+  const innOptions = [
+    { value: '', label: ui.filterAll },
+    ...INN_CHIPS.map((inn) => ({ value: inn, label: inn })),
+  ];
+  const resetBatchFilters = () => {
+    setBatchSearch('');
+    setBucketFilter('all');
+  };
+  const activeShare = allBatches.length ? fefoData.batches.length / allBatches.length : 0;
+
+  return (
+    <div className="overview-page pos-panel">
+      <PanelHeader
+        title={ui.pageTitle}
+        hideTitleOnPhone
+        onRefresh={() => loadPharmacy(innQuery)}
+        refreshing={loading}
+        refreshLabel={t('common.refresh')}
+        primary={{
+          label: ui.checkBarcodeBtn,
+          onClick: () => {
+            setBarcodeInput(validPreset.code);
+            setScanModalOpen(true);
+            setScanModalResult(null);
+          },
+        }}
+      />
 
       {blockedError && (
-        <div
-          className="notice error"
-          role="alert"
-          style={{
-            margin: 0,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 12,
-          }}
-        >
-          <div>
+        <div className="notice error pos-feedback" role="alert">
+          <span>
             <strong>{ui.afdaBlockedPrefix}:</strong> {blockedError}
-          </div>
+          </span>
           <button
             type="button"
             className="icon-button"
@@ -589,164 +589,106 @@ export function PharmacyAfdaPanel({
           </button>
         </div>
       )}
+      <Feedback
+        feedback={successNote ? { tone: 'success', text: successNote } : null}
+        onClose={() => setSuccessNote('')}
+        closeLabel={t('common.close')}
+      />
 
-      {successNote && (
-        <div
-          className="notice success"
-          style={{
-            margin: 0,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 12,
-          }}
-        >
-          <span>{successNote}</span>
-          <button
-            type="button"
-            className="icon-button"
-            onClick={() => setSuccessNote('')}
-            aria-label={t('common.close')}
-          >
-            ×
-          </button>
-        </div>
-      )}
+      <StatStrip
+        label={ui.pageTitle}
+        items={[
+          {
+            key: 'active',
+            label: ui.metricActive,
+            value: fmtCount(fefoData.batches.length, lang),
+            tone: 'success',
+            progress: activeShare,
+          },
+          {
+            key: 'soon',
+            label: ui.metricSoon,
+            value: fmtCount(expiringSoonCount, lang),
+            tone: 'warning',
+            progress: fefoData.batches.length ? expiringSoonCount / fefoData.batches.length : 0,
+          },
+          {
+            key: 'expired',
+            label: ui.metricExpired,
+            value: fmtCount(fefoData.expired_batches.length, lang),
+            tone: 'danger',
+            progress: allBatches.length ? fefoData.expired_batches.length / allBatches.length : 0,
+          },
+        ]}
+      />
 
-      <div className="metric-ledger" style={{ marginBottom: 0 }}>
-        <div className="metric-cell">
-          <strong className="tabular">{fmtCount(fefoData.batches.length, lang)}</strong>
-          <div className="metric-cell-bottom">
-            <span style={{ fontSize: '12.5px', color: 'var(--muted, #666C7A)' }}>
-              {ui.metricActive}
-            </span>
-          </div>
-        </div>
-        <div className="metric-cell">
-          <strong className="tabular">{fmtCount(expiringSoonCount, lang)}</strong>
-          <div className="metric-cell-bottom">
-            <span style={{ fontSize: '12.5px', color: 'var(--muted, #666C7A)' }}>
-              {ui.metricSoon}
-            </span>
-          </div>
-        </div>
-        <div className="metric-cell">
-          <strong className="tabular">{fmtCount(fefoData.expired_batches.length, lang)}</strong>
-          <div className="metric-cell-bottom">
-            <span style={{ fontSize: '12.5px', color: 'var(--muted, #666C7A)' }}>
-              {ui.metricExpired}
-            </span>
-          </div>
-        </div>
-      </div>
+      <Segmented
+        ariaLabel={ui.pageTitle}
+        value={mainTab}
+        onChange={setMainTab}
+        options={[
+          { value: 'fefo', label: ui.tabFefo },
+          { value: 'inn', label: ui.tabInn },
+        ]}
+      />
 
-      <section className="data-panel">
-        <div
-          className="panel-heading"
-          style={{ padding: '16px 20px', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}
-        >
-          <div
-            className="workspace-tabs"
-            role="tablist"
-            aria-label={ui.pageTitle}
-            style={TABS_TRACK_STYLE}
-          >
-            <button
-              type="button"
-              role="tab"
-              style={TAB_BTN_STYLE}
-              aria-selected={mainTab === 'fefo'}
-              aria-current={mainTab === 'fefo' ? 'page' : undefined}
-              className={mainTab === 'fefo' ? 'is-active' : ''}
-              onClick={() => setMainTab('fefo')}
-            >
-              {ui.tabFefo}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              style={TAB_BTN_STYLE}
-              aria-selected={mainTab === 'inn'}
-              aria-current={mainTab === 'inn' ? 'page' : undefined}
-              className={mainTab === 'inn' ? 'is-active' : ''}
-              onClick={() => setMainTab('inn')}
-            >
-              {ui.tabInn}
-            </button>
-          </div>
+      {mainTab === 'fefo' ? (
+        <>
+          <PanelFilters
+            search={batchSearch}
+            onSearch={setBatchSearch}
+            placeholder={ui.searchBatchPh}
+            ariaLabel={ui.tabFefo}
+            value={bucketFilter}
+            onChange={setBucketFilter}
+            options={[
+              { value: 'all', label: ui.filterAll },
+              { value: 'valid', label: ui.filterValid },
+              { value: 'soon', label: ui.filterSoon },
+              { value: 'expired', label: ui.filterExpired },
+            ]}
+          />
 
-          <button
-            type="button"
-            className="button secondary"
-            style={HEADER_BTN_STYLE}
-            onClick={() => loadPharmacy(innQuery)}
-            disabled={loading}
-          >
-            {t('common.refresh')}
-          </button>
-        </div>
-
-        {mainTab === 'fefo' ? (
-          <>
-            <div className="data-toolbar" style={TOOLBAR_STYLE}>
-              <label className="search-box" style={SEARCH_BOX_STYLE}>
-                <SearchIcon />
-                <input
-                  type="search"
-                  value={batchSearch}
-                  onChange={(e) => setBatchSearch(e.target.value)}
-                  placeholder={ui.searchBatchPh}
-                  aria-label={ui.searchBatchPh}
-                />
-              </label>
-              <div
-                className="workspace-tabs"
-                role="tablist"
-                aria-label={ui.tabFefo}
-                style={TABS_TRACK_STYLE}
-              >
-                {[
-                  { id: 'all', label: ui.filterAll },
-                  { id: 'valid', label: ui.filterValid },
-                  { id: 'soon', label: ui.filterSoon },
-                  { id: 'expired', label: ui.filterExpired },
-                ].map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    role="tab"
-                    style={TAB_BTN_STYLE}
-                    aria-selected={bucketFilter === f.id}
-                    aria-current={bucketFilter === f.id ? 'page' : undefined}
-                    className={bucketFilter === f.id ? 'is-active' : ''}
-                    onClick={() => setBucketFilter(f.id)}
-                  >
-                    {f.label}
+          {visibleBatches.length === 0 ? (
+            <EmptyState
+              title={allBatches.length === 0 ? ui.noBatchesTitle : ui.noFilteredTitle}
+              subtitle={allBatches.length === 0 ? ui.noBatchesSub : ui.noFilteredSub}
+              action={
+                allBatches.length > 0 ? (
+                  <button type="button" className="button secondary small" onClick={resetBatchFilters}>
+                    {ui.resetFilterBtn}
                   </button>
-                ))}
-              </div>
-            </div>
-
-            {visibleBatches.length === 0 ? (
-              <EmptyState
-                title={allBatches.length === 0 ? ui.noBatchesTitle : ui.noFilteredTitle}
-                subtitle={allBatches.length === 0 ? ui.noBatchesSub : ui.noFilteredSub}
-                action={
-                  allBatches.length > 0 ? (
-                    <button
-                      type="button"
-                      className="button secondary small"
-                      onClick={() => {
-                        setBatchSearch('');
-                        setBucketFilter('all');
-                      }}
-                    >
-                      {ui.resetFilterBtn}
-                    </button>
-                  ) : null
-                }
-              />
-            ) : (
+                ) : null
+              }
+            />
+          ) : isPhone ? (
+            <DataCardList label={ui.tabFefo}>
+              {visibleBatches.map((b) => {
+                const meta = expiryMeta(b);
+                const depleted = Number(b.qty_packs || 0) <= 0;
+                return (
+                  <DataCard
+                    key={b.id}
+                    title={pickLocalized(b, 'name', lang)}
+                    subtitle={b.inn_generic ? <span dir="ltr">{b.inn_generic}</span> : null}
+                    status={
+                      !b.is_expired && depleted
+                        ? { tone: 'neutral', label: ui.outOfStock }
+                        : { tone: meta.tone, label: meta.label }
+                    }
+                    amount={formatQty(b.qty_packs, lang)}
+                    amountSub={ui.packUnit}
+                    facts={[
+                      { label: ui.colBatch, value: <Mono>{b.batch_no}</Mono> },
+                      { label: ui.colExpiry, value: <Mono>{b.expiry_date}</Mono> },
+                    ]}
+                    actions={batchActions(b)}
+                  />
+                );
+              })}
+            </DataCardList>
+          ) : (
+            <section className="data-panel">
               <div className="table-scroll">
                 <table className="data-table">
                   <thead>
@@ -763,20 +705,8 @@ export function PharmacyAfdaPanel({
                   </thead>
                   <tbody>
                     {visibleBatches.map((b) => {
-                      const tone =
-                        b.is_expired || b.bucket === 'expired'
-                          ? 'danger'
-                          : b.bucket === '30d' || b.bucket === '60d'
-                          ? 'saffron'
-                          : 'emerald';
-                      const statusLabel =
-                        b.days_to_expiry < 0
-                          ? ui.expiredTag
-                          : `${fmtCount(b.days_to_expiry, lang)} ${ui.daysLeft}`;
+                      const meta = expiryMeta(b);
                       const depleted = Number(b.qty_packs || 0) <= 0;
-                      const blisterBusy = dispensingKey === `b-${b.id}-blister`;
-                      const packBusy = dispensingKey === `b-${b.id}-pack`;
-
                       return (
                         <tr key={b.id}>
                           <td title={b.afda_reg_no || undefined}>
@@ -797,18 +727,13 @@ export function PharmacyAfdaPanel({
                             </code>
                           </td>
                           <td>
-                            <span
-                              style={{
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: 8,
-                                flexWrap: 'wrap',
-                              }}
-                            >
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                               <span dir="ltr" style={MONO_TEXT_STYLE}>
                                 {b.expiry_date}
                               </span>
-                              <Badge tone={tone}>{statusLabel}</Badge>
+                              <Badge tone={meta.tone === 'warning' ? 'saffron' : meta.tone === 'danger' ? 'danger' : 'emerald'}>
+                                {meta.label}
+                              </Badge>
                             </span>
                           </td>
                           <td className="right number-value">
@@ -816,43 +741,9 @@ export function PharmacyAfdaPanel({
                           </td>
                           <td className="right" style={{ textAlign: 'end' }}>
                             <div className="row-actions" style={ROW_ACTIONS_STYLE}>
-                              {b.is_expired ? (
-                                <>
-                                  <Badge tone="danger">{ui.blockedText}</Badge>
-                                  {b.inn_generic && (
-                                    <button
-                                      type="button"
-                                      className="button secondary small"
-                                      onClick={() => handleInnSearch(b.inn_generic)}
-                                    >
-                                      {ui.substitutesShortBtn}
-                                    </button>
-                                  )}
-                                </>
-                              ) : depleted ? (
-                                <Badge tone="neutral">{ui.outOfStock}</Badge>
-                              ) : (
-                                <>
-                                  {b.blisters_per_pack > 1 && (
-                                    <button
-                                      type="button"
-                                      className="button secondary small"
-                                      disabled={Boolean(dispensingKey)}
-                                      onClick={() => handleQuickDispense(b, 'blister')}
-                                    >
-                                      {blisterBusy ? '…' : ui.oneBlister}
-                                    </button>
-                                  )}
-                                  <button
-                                    type="button"
-                                    className="button primary small"
-                                    disabled={Boolean(dispensingKey)}
-                                    onClick={() => handleQuickDispense(b, 'pack')}
-                                  >
-                                    {packBusy ? '…' : ui.dispenseBtn}
-                                  </button>
-                                </>
-                              )}
+                              {b.is_expired ? <Badge tone="danger">{ui.blockedText}</Badge> : null}
+                              {!b.is_expired && depleted ? <Badge tone="neutral">{ui.outOfStock}</Badge> : null}
+                              {batchActions(b)}
                             </div>
                           </td>
                         </tr>
@@ -861,69 +752,48 @@ export function PharmacyAfdaPanel({
                   </tbody>
                 </table>
               </div>
-            )}
-          </>
-        ) : (
-          <>
-            <div className="data-toolbar" style={TOOLBAR_STYLE}>
-              <form
-                className="search-box"
-                style={SEARCH_BOX_STYLE}
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  handleInnSearch(normalizeDigits(innQuery));
-                }}
-              >
-                <SearchIcon />
-                <input
-                  type="search"
-                  value={innQuery}
-                  onChange={(e) => setInnQuery(e.target.value)}
-                  placeholder={ui.innPh}
-                  aria-label={ui.colInn}
-                />
-              </form>
+            </section>
+          )}
+        </>
+      ) : (
+        <>
+          <PanelFilters
+            search={innQuery}
+            onSearch={setInnQuery}
+            onSubmit={() => handleInnSearch(normalizeDigits(innQuery))}
+            placeholder={ui.innPh}
+            ariaLabel={ui.tabInn}
+            value={INN_CHIPS.includes(innQuery) ? innQuery : ''}
+            onChange={handleInnSearch}
+            select={innOptions}
+          />
 
-              <div
-                className="workspace-tabs"
-                role="tablist"
-                aria-label={ui.tabInn}
-                style={TABS_TRACK_STYLE}
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  style={TAB_BTN_STYLE}
-                  aria-selected={innQuery === ''}
-                  aria-current={innQuery === '' ? 'page' : undefined}
-                  className={innQuery === '' ? 'is-active' : ''}
-                  onClick={() => handleInnSearch('')}
-                >
-                  {ui.filterAll}
-                </button>
-                {INN_CHIPS.map((inn) => {
-                  const active = innQuery.toLowerCase() === inn.toLowerCase();
-                  return (
-                    <button
-                      key={inn}
-                      type="button"
-                      role="tab"
-                      style={TAB_BTN_STYLE}
-                      aria-selected={active}
-                      aria-current={active ? 'page' : undefined}
-                      className={active ? 'is-active' : ''}
-                      onClick={() => handleInnSearch(inn)}
-                    >
-                      <span dir="ltr">{inn}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {substitutes.length === 0 ? (
-              <EmptyState title={ui.noSubstitutesTitle} subtitle={ui.noSubstitutesSub} />
-            ) : (
+          {substitutes.length === 0 ? (
+            <EmptyState title={ui.noSubstitutesTitle} subtitle={ui.noSubstitutesSub} />
+          ) : isPhone ? (
+            <DataCardList label={ui.tabInn}>
+              {substitutes.map((s) => {
+                const out = Number(s.stock_qty || 0) <= 0;
+                return (
+                  <DataCard
+                    key={s.id}
+                    title={pickLocalized(s, 'name', lang)}
+                    subtitle={
+                      <>
+                        <span dir="ltr">{s.inn_generic}</span>
+                        {s.dosage ? ` · ${s.dosage}` : ''}
+                      </>
+                    }
+                    status={out ? { tone: 'neutral', label: ui.outOfStock } : null}
+                    amount={formatAfn(s.price_afn, lang)}
+                    amountSub={`${formatQty(s.stock_qty, lang)} ${ui.packUnit}`}
+                    actions={substituteActions(s)}
+                  />
+                );
+              })}
+            </DataCardList>
+          ) : (
+            <section className="data-panel">
               <div className="table-scroll">
                 <table className="data-table">
                   <thead>
@@ -953,30 +823,8 @@ export function PharmacyAfdaPanel({
                         </td>
                         <td className="right" style={{ textAlign: 'end' }}>
                           <div className="row-actions" style={ROW_ACTIONS_STYLE}>
-                            {Number(s.stock_qty || 0) <= 0 ? (
-                              <Badge tone="neutral">{ui.outOfStock}</Badge>
-                            ) : (
-                              <>
-                                {s.blisters_per_pack > 1 && (
-                                  <button
-                                    type="button"
-                                    className="button secondary small"
-                                    disabled={Boolean(dispensingKey)}
-                                    onClick={() => handleQuickDispense(s, 'blister')}
-                                  >
-                                    {dispensingKey === `p-${s.id}-blister` ? '…' : ui.oneBlister}
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  className="button primary small"
-                                  disabled={Boolean(dispensingKey)}
-                                  onClick={() => handleQuickDispense(s, 'pack')}
-                                >
-                                  {dispensingKey === `p-${s.id}-pack` ? '…' : ui.dispenseBtn}
-                                </button>
-                              </>
-                            )}
+                            {Number(s.stock_qty || 0) <= 0 ? <Badge tone="neutral">{ui.outOfStock}</Badge> : null}
+                            {substituteActions(s)}
                           </div>
                         </td>
                       </tr>
@@ -984,36 +832,37 @@ export function PharmacyAfdaPanel({
                   </tbody>
                 </table>
               </div>
-            )}
-          </>
-        )}
-      </section>
+            </section>
+          )}
+        </>
+      )}
 
       <Modal
         open={scanModalOpen}
         onClose={() => setScanModalOpen(false)}
         title={ui.modalTitle}
-        subtitle={ui.modalSubtitle}
         dir={resolvedDir}
+        footer={
+          <button type="submit" form="pharmacy-scan-form" className="button primary" disabled={scanBusy}>
+            {ui.checkBtn}
+          </button>
+        }
       >
-        <form onSubmit={handleModalScan} style={{ display: 'grid', gap: 16 }}>
+        <form id="pharmacy-scan-form" onSubmit={handleModalScan} className="pos-sheet-form">
           <div className="field">
             <label htmlFor="pharmacy-barcode-input">{ui.barcodeLabel}</label>
             <input
               id="pharmacy-barcode-input"
               type="text"
               dir="ltr"
-              style={{
-                fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
-                fontSize: '13px',
-              }}
+              style={{ ...MONO_TEXT_STYLE, fontSize: 16 }}
               value={barcodeInput}
               onChange={(e) => setBarcodeInput(e.target.value)}
               placeholder={ui.barcodePh}
             />
           </div>
 
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <div className="pos-chip-row">
             <button
               type="button"
               className="button secondary small"
@@ -1023,10 +872,7 @@ export function PharmacyAfdaPanel({
                 runModalScan(validPreset.code);
               }}
             >
-              <span>{ui.presetValid}</span>
-              <code dir="ltr" style={CODE_PILL_STYLE}>
-                {validPreset.batchNo}
-              </code>
+              {ui.presetValid} · <Mono>{validPreset.batchNo}</Mono>
             </button>
             <button
               type="button"
@@ -1037,24 +883,14 @@ export function PharmacyAfdaPanel({
                 runModalScan(expiredPreset.code);
               }}
             >
-              <span>{ui.presetExpiredDemo}</span>
-              <code dir="ltr" style={CODE_PILL_STYLE}>
-                {expiredPreset.batchNo}
-              </code>
+              {ui.presetExpiredDemo} · <Mono>{expiredPreset.batchNo}</Mono>
             </button>
           </div>
 
           {scanModalResult && (
             <div
-              className={`notice ${scanModalResult.tone === 'error' ? 'error' : 'success'}`}
-              style={{
-                margin: 0,
-                display: 'flex',
-                flexWrap: 'wrap',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 10,
-              }}
+              className={`notice pos-feedback ${scanModalResult.tone === 'error' ? 'error' : 'success'}`}
+              role="status"
             >
               <span>{scanModalResult.text}</span>
               {scanModalResult.inn && (
@@ -1071,38 +907,6 @@ export function PharmacyAfdaPanel({
               )}
             </div>
           )}
-
-          <div style={{ display: 'grid', gap: 8 }}>
-            <span className="field-help">{ui.jumpInnLabel}</span>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              {INN_CHIPS.map((inn) => (
-                <button
-                  key={inn}
-                  type="button"
-                  className="button secondary small"
-                  onClick={() => {
-                    setScanModalOpen(false);
-                    handleInnSearch(inn);
-                  }}
-                >
-                  <span dir="ltr">{inn}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="modal-actions">
-            <button
-              type="button"
-              className="button secondary"
-              onClick={() => setScanModalOpen(false)}
-            >
-              {t('common.close')}
-            </button>
-            <button type="submit" className="button primary" disabled={scanBusy}>
-              {ui.checkBtn}
-            </button>
-          </div>
         </form>
       </Modal>
     </div>

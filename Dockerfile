@@ -4,6 +4,7 @@ WORKDIR /frontend
 COPY package.json package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci
 COPY index.html vite.config.js ./
+COPY public ./public
 COPY web ./web
 RUN npm run build
 

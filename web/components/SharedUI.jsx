@@ -599,7 +599,6 @@ export function DropdownSelect({
         aria-controls={open ? listboxId : undefined}
         aria-label={resolvedAriaLabel}
         title={title || (selectedOption ? toPlainText(selectedOption.label) : undefined)}
-        style={{ minHeight: triggerHeight, height: size === 'sm' ? 36 : undefined }}
         onClick={() => {
           if (disabled) return;
           if (open) {
@@ -1011,5 +1010,244 @@ export function DataPanel({
       )}
       <div className="table-scroll">{children}</div>
     </section>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Mobile-first primitives (2026 redesign): DataCard, DataCardList,    */
+/* StatStrip, PageHeader, Segmented                                    */
+/* ------------------------------------------------------------------ */
+
+/**
+ * DataCard — the ONE card used for every registry row on mobile
+ * (and optionally on desktop). Re-compose the slots per context.
+ *
+ * Props:
+ *  title      node   primary line (clamped to 2 lines)
+ *  subtitle   node   muted secondary line (clamped to 2 lines)
+ *  leading    node   optional avatar / thumbnail / icon (start side)
+ *  status     {label, tone?} | node   status pill (Badge tones)
+ *  amount     node   trailing key number (price, total) — end side, tabular
+ *  amountSub  node   small muted line under the amount
+ *  facts      Array<{label, value}>  2–3 key facts, shown as a hairline row
+ *  actions    node   action row (buttons share equal width in ONE row)
+ *  onClick    fn     makes the whole card a button (keyboard + tap)
+ *  selected   bool   subtle selected state (ink border)
+ *  as         'li'|'div'|'article' (default 'div')
+ *  className  string
+ */
+export function DataCard({
+  title,
+  subtitle,
+  leading,
+  status,
+  amount,
+  amountSub,
+  facts,
+  actions,
+  onClick,
+  selected = false,
+  as: Tag = 'div',
+  className = '',
+  children,
+  ...rest
+}) {
+  const interactive = typeof onClick === 'function';
+  const statusNode =
+    status && typeof status === 'object' && !isValidElement(status) && 'label' in status ? (
+      <Badge tone={status.tone || 'neutral'}>{status.label}</Badge>
+    ) : (
+      status
+    );
+  const factList = Array.isArray(facts) ? facts.filter((f) => f && f.value !== undefined && f.value !== null && f.value !== '') : [];
+
+  const onKeyDown = interactive
+    ? (e) => {
+        if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
+          e.preventDefault();
+          onClick(e);
+        }
+      }
+    : undefined;
+
+  return (
+    <Tag
+      className={`data-card ${interactive ? 'data-card--interactive' : ''} ${selected ? 'is-selected' : ''} ${className}`.trim()}
+      role={interactive ? 'button' : rest.role}
+      tabIndex={interactive ? 0 : undefined}
+      onClick={interactive ? onClick : undefined}
+      onKeyDown={onKeyDown}
+      aria-pressed={interactive && selected ? true : undefined}
+      {...rest}
+    >
+      <div className="data-card-main">
+        {leading && <div className="data-card-leading">{leading}</div>}
+        <div className="data-card-body">
+          <div className="data-card-title">{title}</div>
+          {subtitle && <div className="data-card-subtitle">{subtitle}</div>}
+          {statusNode && <div className="data-card-status">{statusNode}</div>}
+        </div>
+        {(amount !== undefined && amount !== null && amount !== '') && (
+          <div className="data-card-amount">
+            <strong className="tabular">{amount}</strong>
+            {amountSub && <span className="tabular">{amountSub}</span>}
+          </div>
+        )}
+      </div>
+      {children}
+      {factList.length > 0 && (
+        <dl className="data-card-facts" style={{ '--facts': Math.min(factList.length, 3) }}>
+          {factList.slice(0, 3).map((f, i) => (
+            <div key={f.key || f.label || i}>
+              <dt>{f.label}</dt>
+              <dd className="tabular">{f.value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {actions && <div className="data-card-actions">{actions}</div>}
+    </Tag>
+  );
+}
+
+/**
+ * DataCardList — vertical list of DataCards with a guaranteed gap.
+ * Props: children (DataCards), empty ({title, subtitle, action}) shown when no children,
+ *        label (aria-label), className.
+ */
+export function DataCardList({ children, empty, label, className = '' }) {
+  const items = Children.toArray(children).filter(Boolean);
+  if (items.length === 0) {
+    return empty ? <EmptyState compact {...empty} /> : null;
+  }
+  return (
+    <div className={`data-card-list ${className}`.trim()} role="list" aria-label={label}>
+      {items.map((child, i) => (
+        <div role="listitem" className="data-card-item" key={child.key ?? i}>
+          {child}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function StatRing({ value = 0, size = 28 }) {
+  const v = Math.max(0, Math.min(1, Number(value) || 0));
+  const r = (size - 5) / 2;
+  const c = 2 * Math.PI * r;
+  return (
+    <svg className="stat-ring" width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
+      <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--line)" strokeWidth="3" />
+      <circle
+        cx={size / 2}
+        cy={size / 2}
+        r={r}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="3"
+        strokeLinecap="round"
+        strokeDasharray={`${c * v} ${c}`}
+        transform={`rotate(-90 ${size / 2} ${size / 2})`}
+      />
+    </svg>
+  );
+}
+
+/**
+ * StatStrip — horizontal KPI scroller (grid on desktop).
+ * Props:
+ *  items Array<{ key?, label, value, sub?, progress?: 0..1, ring?: 0..1,
+ *                tone?: 'default'|'success'|'warning'|'danger'|'accent', onClick? }>
+ *  label aria-label for the group
+ * Every item always shows its label. Use `progress` (bar) OR `ring`, never both.
+ */
+export function StatStrip({ items = [], label, className = '' }) {
+  const list = Array.isArray(items) ? items.filter(Boolean) : [];
+  if (list.length === 0) return null;
+  return (
+    <div className={`stat-strip ${className}`.trim()} role="group" aria-label={label}>
+      {list.map((item, i) => {
+        const tone = item.tone && item.tone !== 'default' ? `stat-item--${item.tone}` : '';
+        const hasProgress = item.progress !== undefined && item.progress !== null;
+        const hasRing = item.ring !== undefined && item.ring !== null;
+        const inner = (
+          <>
+            <span className="stat-label">{item.label}</span>
+            <span className="stat-row">
+              <strong className="stat-value tabular">{item.value}</strong>
+              {hasRing && <StatRing value={item.ring} />}
+            </span>
+            {item.sub ? <span className="stat-sub tabular">{item.sub}</span> : null}
+            {hasProgress && (
+              <span className="stat-bar" aria-hidden="true">
+                <i style={{ inlineSize: `${Math.round(Math.max(0, Math.min(1, Number(item.progress) || 0)) * 100)}%` }} />
+              </span>
+            )}
+          </>
+        );
+        const cls = `stat-item ${tone}`.trim();
+        return typeof item.onClick === 'function' ? (
+          <button key={item.key || i} type="button" className={cls} onClick={item.onClick}>
+            {inner}
+          </button>
+        ) : (
+          <div key={item.key || i} className={cls}>
+            {inner}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * PageHeader — in-screen header row. Title (+ optional count/meta) on the start side,
+ * actions (max 2: one primary + one overflow/secondary) on the end side.
+ * Do NOT add a back button (the shell top bar owns back) and do not repeat the shell title
+ * unless the screen has several sections.
+ * Props: title, meta (small muted node, e.g. "12"), actions (node), className
+ */
+export function PageHeader({ title, meta, actions, className = '' }) {
+  return (
+    <div className={`page-header ${className}`.trim()}>
+      <div className="page-header-title">
+        {title && <h2>{title}</h2>}
+        {meta !== undefined && meta !== null && meta !== '' && <span className="tabular">{meta}</span>}
+      </div>
+      {actions && <div className="page-header-actions">{actions}</div>}
+    </div>
+  );
+}
+
+/**
+ * Segmented — equal-width, one-row segmented control (tabs/filters/period).
+ * Props: options [{value, label}], value, onChange(value), ariaLabel, className
+ * Labels never truncate: keep them short (translated) or reduce the count.
+ */
+export function Segmented({ options = [], value, onChange, ariaLabel, className = '' }) {
+  return (
+    <div
+      className={`segmented ${className}`.trim()}
+      role="group"
+      aria-label={ariaLabel}
+      style={{ '--seg-count': options.length }}
+    >
+      {options.map((opt) => {
+        const active = opt.value === value;
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            className={active ? 'is-active' : undefined}
+            aria-pressed={active}
+            disabled={opt.disabled}
+            data-testid={opt.testId}
+            onClick={() => onChange && onChange(opt.value)}
+          >
+            {opt.label}
+          </button>
+        );
+      })}
+    </div>
   );
 }

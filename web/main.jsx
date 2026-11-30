@@ -9,3 +9,19 @@ createRoot(document.getElementById('root')).render(
     <App />
   </StrictMode>
 );
+
+// Keyboard-safe sheets: expose the visible viewport height to CSS (--vvh).
+if (typeof window !== 'undefined' && window.visualViewport) {
+  const root = document.documentElement;
+  const sync = () => root.style.setProperty('--vvh', `${Math.round(window.visualViewport.height)}px`);
+  sync();
+  window.visualViewport.addEventListener('resize', sync);
+}
+
+if (import.meta.env.PROD && typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {
+      // restricted or private context: the app works without the cache
+    });
+  });
+}

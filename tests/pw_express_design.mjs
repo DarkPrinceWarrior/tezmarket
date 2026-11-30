@@ -454,10 +454,10 @@ async function run() {
       'Arzan Qimat',
     ];
     for (const nId of nahiaIds) {
-      await mPage.locator(`[data-testid="express-nahia-${nId}"]`).click();
+      await mPage.locator('[data-testid="express-nahia-select"] select').selectOption(nId, { force: true });
       await mPage.waitForTimeout(80);
     }
-    await mPage.locator('[data-testid="express-nahia-Shahr-e-Naw"]').click();
+    await mPage.locator('[data-testid="express-nahia-select"] select').selectOption('Shahr-e-Naw', { force: true });
 
     // Enter custom landmark
     await mPage.locator('[data-testid="express-landmark-input"]').fill('Ворота у мечети Хаджи Якуб, 2-й переулок, зелёная калитка');

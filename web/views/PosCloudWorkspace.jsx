@@ -99,37 +99,8 @@ export function PosWorkspace(props) {
     loadStoreData();
   }, [loadStoreData, currentUser?.role]);
 
-  const posTabs = [
-    { id: 'register', label: t('pos.tab.register') },
-    { id: 'express_pick', label: t('pos.tab.expressPick') },
-    { id: 'pharmacy', label: t('pos.tab.pharmacy') },
-    { id: 'nasiya', label: t('pos.tab.nasiya') },
-    { id: 'transfers', label: t('pos.tab.transfers') },
-  ];
-
   return (
     <div className="workspace-stack">
-      <style>{'@media (min-width: 961px) { .pos-mobile-subtabs { display: none !important; } }'}</style>
-      <nav
-        className="workspace-tabs pos-tabs pos-mobile-subtabs"
-        aria-label={t('pos.sectionsLabel')}
-      >
-        {posTabs.map((item) => {
-          const isActive = tab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              className={isActive ? 'is-active' : undefined}
-              aria-current={isActive ? 'page' : undefined}
-              onClick={() => selectTab(item.id)}
-            >
-              {item.label}
-            </button>
-          );
-        })}
-      </nav>
-
       {tab === 'register' && (
         <PosRegisterView
           lang={lang}

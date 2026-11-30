@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { normalizeDigits } from '../../api.js';
-import { Modal } from '../../components/SharedUI.jsx';
+import { DropdownSelect, Modal } from '../../components/SharedUI.jsx';
 import { KABUL_NAHIAS, ec, getNahiaName, toLangDigits } from './expressLocale.js';
+import { useSheetViewport } from './useSheetViewport.js';
 
 const MAP_W = 540;
 const MAP_H = 176;
@@ -79,6 +80,8 @@ export function KabulAddressModal({
   const [recording, setRecording] = useState(false);
   const [recordingSec, setRecordingSec] = useState(0);
   const [playing, setPlaying] = useState(false);
+
+  useSheetViewport(open);
 
   const recTimerRef = useRef(null);
   const playTimerRef = useRef(null);
@@ -288,37 +291,26 @@ export function KabulAddressModal({
     <Modal
       open={open}
       onClose={onClose}
+      className="ax-sheet"
       title={ec(lang, 'addressTitle')}
-      subtitle={getNahiaName(draft.nahia, lang)}
       dir={dir}
       wide
-    >
-      <form
-        className="ax-addr-form"
-        onSubmit={handleSubmit}
-        data-testid="express-address-modal"
-        style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
-      >
-        {/* 2026 Kabul Studio Cartography SVG Map (Compact 3:1 + Zero Label Overlaps) */}
-        <div
-          className="ax-kabul-map-wrap"
-          style={{
-            borderRadius: 12,
-            border: '1px solid var(--line, #E4E7EC)',
-            background: '#F3F4F8',
-            overflow: 'hidden',
-          }}
+      footer={
+        <button
+          type="submit"
+          form="ax-addr-form"
+          className="button primary ax-co-cta ax-ad-save"
+          data-testid="express-address-save-btn"
         >
+          {ec(lang, 'deliverHere', { eta: toLangDigits(draft.eta || 16, lang) })}
+        </button>
+      }
+    >
+      <form id="ax-addr-form" className="ax-ad" onSubmit={handleSubmit} data-testid="express-address-modal" noValidate>
+        <div className="ax-ad-map">
           <svg
             viewBox={`0 0 ${MAP_W} ${MAP_H}`}
             dir="ltr"
-            style={{
-              direction: 'ltr',
-              width: '100%',
-              height: 'auto',
-              display: 'block',
-              cursor: 'crosshair',
-            }}
             className="ax-kabul-map-svg"
             onClick={handleMapClick}
             role="img"
@@ -387,6 +379,7 @@ export function KabulAddressModal({
               return (
                 <g
                   key={n.id}
+                  className={isActive ? 'is-active' : undefined}
                   style={{ cursor: 'pointer' }}
                   onClick={(ev) => {
                     ev.stopPropagation();
@@ -420,196 +413,106 @@ export function KabulAddressModal({
               );
             })}
           </svg>
-
-          {/* Map Footer: Tap Hint + LTR GPS Coordinates */}
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              flexWrap: 'wrap',
-              gap: 8,
-              padding: '7px 12px',
-              background: '#FFFFFF',
-              borderTop: '1px solid var(--line, #E4E7EC)',
-              fontSize: 11.5,
-              color: 'var(--muted, #666C7A)',
-            }}
-          >
+          <div className="ax-ad-map-cap">
             <span>{ec(lang, 'tapMapHint')}</span>
-            <span
-              dir="ltr"
-              style={{
-                fontFamily: "'JetBrains Mono', ui-monospace, monospace",
-                fontSize: 11,
-                fontWeight: 500,
-                color: 'var(--ink-secondary, #3B3F4A)',
-                fontVariantNumeric: 'tabular-nums',
-                unicodeBidi: 'isolate',
-              }}
-            >
+            <span className="ax-ad-gps" dir="ltr">
               {gpsLat}, {gpsLng} · {ec(lang, 'gpsAccuracy')}
             </span>
           </div>
         </div>
 
-        {/* Nahia Pills */}
-        <div className="field" style={{ gap: 6, margin: 0 }}>
-          <span>{ec(lang, 'nahiaLabel')}</span>
-          <div className="ax-nahia-chips" style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-            {nahias.map((n) => {
-              const active = draft.nahia === n.id;
-              return (
-                <button
-                  key={n.id}
-                  type="button"
-                  className={`button secondary small ${active ? 'is-active' : ''}`}
-                  onClick={() => selectNahia(n)}
-                  data-testid={`express-nahia-${n.id}`}
-                  style={{
-                    minHeight: 30,
-                    borderRadius: 7,
-                    padding: '4px 9px',
-                    fontSize: 12,
-                    fontWeight: active ? 600 : 500,
-                    background: active ? 'var(--brand, #18181B)' : '#FFFFFF',
-                    border: `1px solid ${active ? 'var(--brand, #18181B)' : 'var(--line, #E4E7EC)'}`,
-                    color: active ? '#FFFFFF' : 'var(--ink-secondary, #3B3F4A)',
-                  }}
-                >
-                  {n.names?.[lang] || n.names?.ru || n.id}
-                </button>
-              );
-            })}
-          </div>
+        <div className="ax-co-field">
+          <label htmlFor="ax-nahia-select">{ec(lang, 'nahiaLabel')}</label>
+          <DropdownSelect
+            id="ax-nahia-select"
+            className="ax-ad-select"
+            ariaLabel={ec(lang, 'nahiaLabel')}
+            data-testid="express-nahia-select"
+            value={draft.nahia}
+            onValueChange={(id) => {
+              const n = nahias.find((x) => x.id === id);
+              if (n) selectNahia(n);
+            }}
+            options={nahias.map((n) => ({ value: n.id, label: n.names?.[lang] || n.names?.ru || n.id }))}
+          />
         </div>
 
-        {/* Landmark & Phone — Responsive 2-Column on Desktop, 1-Column on 390px Mobile */}
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
-            gap: 10,
-          }}
-        >
-          <div className="field" style={{ margin: 0 }}>
-            <label htmlFor="ax-landmark-input">
-              {ec(lang, 'landmarkLabel')} <span className="required-mark">*</span>
-            </label>
-            <input
-              id="ax-landmark-input"
-              type="text"
-              value={draft.landmark || ''}
-              onChange={(e) => {
-                setError('');
-                setDraft((prev) => ({
-                  ...prev,
-                  landmark: e.target.value,
-                  landmarkTouched: true,
-                }));
-              }}
-              placeholder={ec(lang, 'landmarkPlaceholder')}
-              data-testid="express-landmark-input"
-              style={{ minHeight: 38, height: 38 }}
-            />
-          </div>
-
-          <div className="field" style={{ margin: 0 }}>
-            <label htmlFor="ax-addr-phone">{ec(lang, 'phoneLabel')}</label>
-            <input
-              id="ax-addr-phone"
-              type="tel"
-              dir="ltr"
-              value={draft.customer_phone || '+93 70 842 19 04'}
-              onChange={(e) => setDraft((prev) => ({ ...prev, customer_phone: e.target.value }))}
-              style={{ fontVariantNumeric: 'tabular-nums', minHeight: 38, height: 38 }}
-            />
-          </div>
-        </div>
-
-        {error && (
-          <div className="notice error" style={{ margin: 0 }}>
-            {error}
-          </div>
-        )}
-
-        {/* Voice Note Control */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: 8,
-            padding: '8px 12px',
-            borderRadius: 10,
-            background: '#F7F8FA',
-            border: '1px solid var(--line, #E4E7EC)',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0, flex: '1 1 180px' }}>
-            <span
-              style={{
-                width: 30,
-                height: 30,
-                borderRadius: 8,
-                background: recording ? '#FFF1F4' : voiceDuration > 0 ? '#ECFDF5' : '#FFFFFF',
-                border: `1px solid ${recording ? '#FECDD3' : voiceDuration > 0 ? '#A7F3D0' : 'var(--line, #E4E7EC)'}`,
-                color: recording ? 'var(--brand-accent, #FF335F)' : voiceDuration > 0 ? '#059669' : 'var(--ink-secondary, #3B3F4A)',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                flexShrink: 0,
-              }}
-            >
-              <MicIcon />
-            </span>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
-              <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink, #111318)' }}>
-                {recording
-                  ? ec(lang, 'voiceRecording')
-                  : voiceDuration > 0
-                    ? ec(lang, 'voiceRecorded')
-                    : ec(lang, 'voiceTitle')}
-              </span>
-              <span style={{ fontSize: 11.5, color: 'var(--muted, #666C7A)', fontVariantNumeric: 'tabular-nums' }}>
-                {recording ? (
-                  <span dir="ltr" style={{ unicodeBidi: 'isolate' }}>
-                    0:{String(recordingSec).padStart(2, '0')} / 0:15
-                  </span>
-                ) : playing ? (
-                  vL.playing
-                ) : voiceDuration > 0 ? (
-                  <span dir="ltr" style={{ unicodeBidi: 'isolate' }}>
-                    0:{String(voiceDuration).padStart(2, '0')}
-                  </span>
-                ) : (
-                  vL.hint
-                )}
-              </span>
+        <div className="ax-co-field">
+          <label htmlFor="ax-landmark-input">
+            {ec(lang, 'landmarkLabel')} <span className="required-mark">*</span>
+          </label>
+          <input
+            id="ax-landmark-input"
+            className="ax-co-input"
+            type="text"
+            enterKeyHint="next"
+            value={draft.landmark || ''}
+            aria-invalid={error ? 'true' : undefined}
+            onChange={(e) => {
+              setError('');
+              setDraft((prev) => ({
+                ...prev,
+                landmark: e.target.value,
+                landmarkTouched: true,
+              }));
+            }}
+            placeholder={ec(lang, 'landmarkPlaceholder')}
+            data-testid="express-landmark-input"
+          />
+          {error && (
+            <div className="ax-co-err" role="alert">
+              {error}
             </div>
-          </div>
+          )}
+        </div>
 
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+        <div className="ax-co-field">
+          <label htmlFor="ax-addr-phone">{ec(lang, 'phoneLabel')}</label>
+          <input
+            id="ax-addr-phone"
+            className="ax-co-input"
+            type="tel"
+            inputMode="tel"
+            autoComplete="tel"
+            dir="ltr"
+            value={draft.customer_phone || '+93 70 842 19 04'}
+            onChange={(e) => setDraft((prev) => ({ ...prev, customer_phone: e.target.value }))}
+          />
+        </div>
+
+        <div className={`ax-ad-voice${recording ? ' is-rec' : voiceDuration > 0 ? ' is-set' : ''}`}>
+          <span className="ax-ad-voice-icon">
+            <MicIcon />
+          </span>
+          <div className="ax-ad-voice-text">
+            <span className="ax-ad-voice-title">
+              {recording
+                ? ec(lang, 'voiceRecording')
+                : voiceDuration > 0
+                  ? ec(lang, 'voiceRecorded')
+                  : ec(lang, 'voiceTitle')}
+            </span>
+            <span className="ax-ad-voice-sub">
+              {recording ? (
+                <bdi dir="ltr">
+                  0:{String(recordingSec).padStart(2, '0')} / 0:15
+                </bdi>
+              ) : playing ? (
+                vL.playing
+              ) : voiceDuration > 0 ? (
+                <bdi dir="ltr">0:{String(voiceDuration).padStart(2, '0')}</bdi>
+              ) : (
+                vL.hint
+              )}
+            </span>
+          </div>
+          <div className="ax-ad-voice-actions">
             {recording ? (
               <button
                 type="button"
-                className="button primary small"
+                className="button secondary ax-ad-voice-btn ax-ad-voice-btn--rec"
                 onClick={() => stopVoiceRecord()}
                 data-testid="express-voice-stop-btn"
-                style={{
-                  minHeight: 33,
-                  borderRadius: 8,
-                  padding: '0 12px',
-                  background: 'var(--brand-accent, #FF335F)',
-                  borderColor: 'var(--brand-accent, #FF335F)',
-                  color: '#FFFFFF',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  fontSize: 12.5,
-                  fontWeight: 600,
-                }}
               >
                 <StopIcon />
                 <span>{ec(lang, 'voiceStop')}</span>
@@ -618,54 +521,23 @@ export function KabulAddressModal({
               <>
                 <button
                   type="button"
-                  className="button secondary small"
+                  className="button secondary ax-ad-voice-btn"
                   onClick={playVoiceNote}
                   data-testid="express-voice-play-btn"
-                  style={{
-                    minHeight: 33,
-                    borderRadius: 8,
-                    padding: '0 11px',
-                    background: '#FFFFFF',
-                    border: '1px solid var(--line, #E4E7EC)',
-                    color: 'var(--ink, #111318)',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 5,
-                    fontSize: 12.5,
-                    fontWeight: 600,
-                  }}
                 >
                   <PlayIcon />
                   <span>{ec(lang, 'voicePlay')}</span>
                 </button>
-                <button
-                  type="button"
-                  className="text-button"
-                  onClick={resetVoiceNote}
-                  style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted, #666C7A)' }}
-                >
+                <button type="button" className="ax-co-link" onClick={resetVoiceNote}>
                   {ec(lang, 'voiceReset')}
                 </button>
               </>
             ) : (
               <button
                 type="button"
-                className="button secondary small"
+                className="button secondary ax-ad-voice-btn"
                 onClick={startVoiceRecord}
                 data-testid="express-voice-start-btn"
-                style={{
-                  minHeight: 33,
-                  borderRadius: 8,
-                  padding: '0 12px',
-                  background: '#FFFFFF',
-                  border: '1px solid var(--line, #E4E7EC)',
-                  color: 'var(--ink, #111318)',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  fontSize: 12.5,
-                  fontWeight: 600,
-                }}
               >
                 <MicIcon />
                 <span>{ec(lang, 'voiceRecord')}</span>
@@ -674,78 +546,25 @@ export function KabulAddressModal({
           </div>
         </div>
 
-        {/* Gate Delivery Preferences */}
-        <div
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            gap: '8px 18px',
-            padding: '9px 12px',
-            borderRadius: 10,
-            background: '#FFFFFF',
-            border: '1px solid var(--line, #E4E7EC)',
-          }}
-        >
-          <label
-            className="check-label"
-            style={{
-              color: 'var(--ink, #111318)',
-              fontSize: 13,
-              cursor: 'pointer',
-              alignItems: 'center',
-              gap: 8,
-              margin: 0,
-            }}
-          >
+        <div className="ax-ad-checks">
+          <label className="ax-ad-check">
             <input
               type="checkbox"
               checked={Boolean(draft.leave_at_gate)}
               onChange={(e) => setDraft((prev) => ({ ...prev, leave_at_gate: e.target.checked }))}
               data-testid="express-mahram-toggle"
-              style={{ accentColor: 'var(--brand, #18181B)' }}
             />
             <span>{ec(lang, 'mahramTitle')}</span>
           </label>
-
-          <label
-            className="check-label"
-            style={{
-              color: 'var(--ink, #111318)',
-              fontSize: 13,
-              cursor: 'pointer',
-              alignItems: 'center',
-              gap: 8,
-              margin: 0,
-            }}
-          >
+          <label className="ax-ad-check">
             <input
               type="checkbox"
               checked={Boolean(draft.call_on_arrival)}
               onChange={(e) => setDraft((prev) => ({ ...prev, call_on_arrival: e.target.checked }))}
-              style={{ accentColor: 'var(--brand, #18181B)' }}
             />
             <span>{ec(lang, 'callGateTitle')}</span>
           </label>
         </div>
-
-        <button
-          type="submit"
-          className="button primary wide ax-primary-cta"
-          data-testid="express-address-save-btn"
-          style={{
-            minHeight: 42,
-            height: 42,
-            borderRadius: 10,
-            background: 'var(--brand-accent, #FF335F)',
-            borderColor: 'var(--brand-accent, #FF335F)',
-            color: '#FFFFFF',
-            fontWeight: 600,
-            fontVariantNumeric: 'tabular-nums',
-          }}
-        >
-          {ec(lang, 'deliverHere', { eta: toLangDigits(draft.eta || 16, lang) })}
-        </button>
       </form>
     </Modal>
   );

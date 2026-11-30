@@ -7,7 +7,15 @@ import {
   pickLocalized,
   toPersianDigits,
 } from '../../api.js';
-import { Badge, EmptyState, Modal } from '../../components/SharedUI.jsx';
+import {
+  Badge,
+  DataCard,
+  DataCardList,
+  EmptyState,
+  Modal,
+  StatStrip,
+} from '../../components/SharedUI.jsx';
+import { Feedback, Mono, PanelFilters, PanelHeader, useIsPhone } from './panelKit.jsx';
 import { getNahiaName } from '../express/expressLocale.js';
 import { createPosT } from './posLocale.js';
 import { playScannerBeep } from './sound.js';
@@ -177,62 +185,12 @@ const MONO_TEXT_STYLE = {
   fontVariantNumeric: 'tabular-nums',
 };
 
-const HEADER_BTN_STYLE = {
-  minHeight: 38,
-  height: 38,
-  paddingBlock: 0,
-};
-
-const TOOLBAR_STYLE = {
-  padding: '16px 20px',
-  gap: 12,
-  alignItems: 'center',
-};
-
-const SEARCH_BOX_STYLE = {
-  minHeight: 38,
-  height: 38,
-  minWidth: 'min(100%, 300px)',
-  maxWidth: 380,
-  flex: '1 1 300px',
-};
-
-const TABS_TRACK_STYLE = {
-  minHeight: 38,
-  padding: 3,
-  alignItems: 'center',
-};
-
-const TAB_BTN_STYLE = {
-  minHeight: 30,
-  padding: '4px 12px',
-};
-
 const ROW_ACTIONS_STYLE = {
   display: 'inline-flex',
   alignItems: 'center',
   justifyContent: 'flex-end',
   gap: 8,
 };
-
-function SearchIcon() {
-  return (
-    <svg
-      width="16"
-      height="16"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <circle cx="11" cy="11" r="8" />
-      <path d="m21 21-4.3-4.3" />
-    </svg>
-  );
-}
 
 function fmtCount(val, lang) {
   const s = String(val ?? 0);
@@ -261,6 +219,7 @@ export function ExpressPickPanel({
   const [sealInputs, setSealInputs] = useState({});
   const [scanMap, setScanMap] = useState({});
   const [feedback, setFeedback] = useState(null);
+  const isPhone = useIsPhone();
 
   const loadOrders = async () => {
     setLoading(true);
@@ -372,151 +331,116 @@ export function ExpressPickPanel({
     return { tone: 'emerald', label: ui.statusDone };
   };
 
-  return (
-    <div className="overview-page" style={{ display: 'grid', gap: 20, minWidth: 0 }}>
-      <section
-        className="page-intro"
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: '12px 16px',
-          marginBottom: 0,
-        }}
-      >
-        <h1 style={{ margin: 0, lineHeight: 1.2 }}>{ui.pageTitle}</h1>
-        <div className="toolbar-actions" style={{ flexWrap: 'wrap', gap: 10 }}>
-          <button
-            type="button"
-            className="button secondary"
-            style={HEADER_BTN_STYLE}
-            onClick={loadOrders}
-            disabled={loading}
-          >
-            {t('common.refresh')}
-          </button>
-          <button
-            type="button"
-            className="button secondary"
-            style={HEADER_BTN_STYLE}
-            onClick={() => onSwitchWorkspace?.('courier')}
-          >
-            {ui.headerCourierBtn}
-          </button>
-        </div>
-      </section>
-
-      {feedback && (
-        <div
-          className={`notice ${feedback.tone === 'error' ? 'error' : 'success'}`}
-          style={{
-            margin: 0,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 12,
-          }}
+  const qtyOf = (order) => (order.items || []).reduce((acc, it) => acc + Number(it.qty || 1), 0);
+  const isInRoute = (order) => ['ready_for_courier', 'en_route', 'at_gate'].includes(order.status);
+  const orderActions = (order) => (
+    <>
+      <button type="button" className="button secondary small" onClick={() => setDetailOrderId(order.id)}>
+        {ui.itemsBtn}
+      </button>
+      {order.status === 'new' ? (
+        <button
+          type="button"
+          className="button primary small"
+          disabled={pickingId === order.id}
+          onClick={() => handlePickOrder(order)}
         >
-          <span>{feedback.text}</span>
-          <button
-            type="button"
-            className="icon-button"
-            onClick={() => setFeedback(null)}
-            aria-label={t('common.close')}
-          >
-            ×
-          </button>
-        </div>
-      )}
+          {pickingId === order.id ? '…' : ui.handoverBtn}
+        </button>
+      ) : null}
+    </>
+  );
+  const queueShare = orders.length ? metrics.queued / orders.length : 0;
 
-      <div className="metric-ledger" style={{ marginBottom: 0 }}>
-        <div className="metric-cell">
-          <strong className="tabular">{fmtCount(metrics.queued, lang)}</strong>
-          <div className="metric-cell-bottom">
-            <span style={{ fontSize: '12.5px', color: 'var(--muted, #666C7A)' }}>
-              {ui.metricQueued}
-            </span>
-          </div>
-        </div>
-        <div className="metric-cell">
-          <strong className="tabular">{fmtCount(metrics.inRoute, lang)}</strong>
-          <div className="metric-cell-bottom">
-            <span style={{ fontSize: '12.5px', color: 'var(--muted, #666C7A)' }}>
-              {ui.metricInRoute}
-            </span>
-          </div>
-        </div>
-        <div className="metric-cell">
-          <strong className="tabular">{fmtCount(metrics.delivered, lang)}</strong>
-          <div className="metric-cell-bottom">
-            <span style={{ fontSize: '12.5px', color: 'var(--muted, #666C7A)' }}>
-              {ui.metricDelivered}
-            </span>
-          </div>
-        </div>
-      </div>
+  return (
+    <div className="overview-page pos-panel">
+      <PanelHeader
+        title={ui.pageTitle}
+        hideTitleOnPhone
+        onRefresh={loadOrders}
+        refreshing={loading}
+        refreshLabel={t('common.refresh')}
+        primary={{ label: ui.headerCourierBtn, onClick: () => onSwitchWorkspace?.('courier') }}
+      />
 
-      <section className="data-panel">
-        <div className="data-toolbar" style={TOOLBAR_STYLE}>
-          <label className="search-box" style={SEARCH_BOX_STYLE}>
-            <SearchIcon />
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={ui.searchPh}
-              aria-label={ui.searchPh}
-            />
-          </label>
-          <div
-            className="workspace-tabs"
-            role="tablist"
-            aria-label={ui.pageTitle}
-            style={TABS_TRACK_STYLE}
-          >
-            <button
-              type="button"
-              role="tab"
-              style={TAB_BTN_STYLE}
-              aria-selected={statusTab === 'active'}
-              aria-current={statusTab === 'active' ? 'page' : undefined}
-              className={statusTab === 'active' ? 'is-active' : ''}
-              onClick={() => setStatusTab('active')}
-            >
-              {ui.tabActive}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              style={TAB_BTN_STYLE}
-              aria-selected={statusTab === 'all'}
-              aria-current={statusTab === 'all' ? 'page' : undefined}
-              className={statusTab === 'all' ? 'is-active' : ''}
-              onClick={() => setStatusTab('all')}
-            >
-              {ui.tabAll}
-            </button>
-          </div>
-        </div>
+      <Feedback feedback={feedback} onClose={() => setFeedback(null)} closeLabel={t('common.close')} />
 
-        {filteredOrders.length === 0 ? (
-          <EmptyState
-            title={t('common.empty')}
-            subtitle={orders.length === 0 ? ui.emptySub : ui.noFilteredSub}
-            action={
-              searchQuery.trim() ? (
-                <button
-                  type="button"
-                  className="button secondary small"
-                  onClick={() => setSearchQuery('')}
-                >
-                  {ui.resetFilterBtn}
-                </button>
-              ) : null
-            }
-          />
-        ) : (
+      <StatStrip
+        label={ui.pageTitle}
+        items={[
+          {
+            key: 'queued',
+            label: ui.metricQueued,
+            value: fmtCount(metrics.queued, lang),
+            tone: 'accent',
+            progress: queueShare,
+          },
+          {
+            key: 'route',
+            label: ui.metricInRoute,
+            value: fmtCount(metrics.inRoute, lang),
+            tone: 'warning',
+            progress: orders.length ? metrics.inRoute / orders.length : 0,
+          },
+          {
+            key: 'done',
+            label: ui.metricDelivered,
+            value: fmtCount(metrics.delivered, lang),
+            tone: 'success',
+            progress: orders.length ? metrics.delivered / orders.length : 0,
+          },
+        ]}
+      />
+
+      <PanelFilters
+        search={searchQuery}
+        onSearch={setSearchQuery}
+        placeholder={ui.searchPh}
+        ariaLabel={ui.pageTitle}
+        value={statusTab}
+        onChange={setStatusTab}
+        options={[
+          { value: 'active', label: ui.tabActive },
+          { value: 'all', label: ui.tabAll },
+        ]}
+      />
+
+      {filteredOrders.length === 0 ? (
+        <EmptyState
+          title={t('common.empty')}
+          subtitle={orders.length === 0 ? ui.emptySub : ui.noFilteredSub}
+          action={
+            searchQuery.trim() ? (
+              <button type="button" className="button secondary small" onClick={() => setSearchQuery('')}>
+                {ui.resetFilterBtn}
+              </button>
+            ) : null
+          }
+        />
+      ) : isPhone ? (
+        <DataCardList label={ui.pageTitle}>
+          {filteredOrders.map((order) => {
+            const st = getStatusMeta(order.status);
+            return (
+              <DataCard
+                key={order.id}
+                title={<Mono>{order.order_no}</Mono>}
+                subtitle={
+                  <>
+                    {getNahiaName(order.nahia, lang)}
+                    {order.landmark_text ? ` · ${order.landmark_text}` : ''}
+                  </>
+                }
+                status={{ tone: st.tone, label: st.label }}
+                amount={formatAfn(order.total_afn, lang)}
+                amountSub={`${fmtCount(qtyOf(order), lang)} ${ui.itemsWord}`}
+                actions={orderActions(order)}
+              />
+            );
+          })}
+        </DataCardList>
+      ) : (
+        <section className="data-panel">
           <div className="table-scroll">
             <table className="data-table">
               <thead>
@@ -533,13 +457,7 @@ export function ExpressPickPanel({
               </thead>
               <tbody>
                 {filteredOrders.map((order) => {
-                  const isNew = order.status === 'new';
                   const st = getStatusMeta(order.status);
-                  const totalItemsQty = (order.items || []).reduce(
-                    (acc, it) => acc + Number(it.qty || 1),
-                    0
-                  );
-
                   return (
                     <tr key={order.id}>
                       <td>
@@ -559,7 +477,7 @@ export function ExpressPickPanel({
                         <span className="cell-secondary">{order.landmark_text}</span>
                       </td>
                       <td className="right number-value" style={{ fontWeight: 500 }}>
-                        {fmtCount(totalItemsQty, lang)} {ui.itemsWord}
+                        {fmtCount(qtyOf(order), lang)} {ui.itemsWord}
                       </td>
                       <td className="right number-value">{formatAfn(order.total_afn, lang)}</td>
                       <td>
@@ -567,27 +485,9 @@ export function ExpressPickPanel({
                       </td>
                       <td className="right" style={{ textAlign: 'end' }}>
                         <div className="row-actions" style={ROW_ACTIONS_STYLE}>
-                          {isNew ? (
-                            <>
-                              <button
-                                type="button"
-                                className="button secondary small"
-                                onClick={() => setDetailOrderId(order.id)}
-                              >
-                                {ui.itemsBtn}
-                              </button>
-                              <button
-                                type="button"
-                                className="button primary small"
-                                disabled={pickingId === order.id}
-                                onClick={() => handlePickOrder(order)}
-                              >
-                                {pickingId === order.id ? '…' : ui.handoverBtn}
-                              </button>
-                            </>
-                          ) : ['ready_for_courier', 'en_route', 'at_gate'].includes(
-                              order.status
-                            ) ? (
+                          {order.status === 'new' ? (
+                            orderActions(order)
+                          ) : isInRoute(order) ? (
                             <button
                               type="button"
                               className="button secondary small"
@@ -606,153 +506,106 @@ export function ExpressPickPanel({
               </tbody>
             </table>
           </div>
-        )}
-      </section>
+        </section>
+      )}
 
       <Modal
         open={Boolean(detailOrder)}
         onClose={() => setDetailOrderId(null)}
-        title={
-          detailOrder ? (
-            <span dir="ltr" style={MONO_TEXT_STYLE}>
-              {detailOrder.order_no}
-            </span>
-          ) : (
-            ''
-          )
-        }
+        title={detailOrder ? <Mono>{detailOrder.order_no}</Mono> : ''}
         subtitle={
           detailOrder
             ? `${getNahiaName(detailOrder.nahia, lang)} · ${formatDualDate(detailOrder.created_at, lang)}`
             : ''
         }
         dir={resolvedDir}
-        wide
+        footer={
+          detailOrder && detailOrder.status === 'new' ? (
+            <button
+              type="button"
+              className="button primary"
+              disabled={pickingId === detailOrder.id}
+              onClick={() => handlePickOrder(detailOrder)}
+            >
+              {pickingId === detailOrder.id ? '…' : t('pos.pickScanConfirm')}
+            </button>
+          ) : null
+        }
       >
         {detailOrder && (
-          <div style={{ display: 'grid', gap: 18 }}>
-            <div className="report-rows" style={{ padding: 0 }}>
+          <div className="pos-sheet-form">
+            <dl className="pos-kv">
               <div>
-                <span className="muted">{pt('customerLabel')}</span>
-                <span>
+                <dt>{pt('customerLabel')}</dt>
+                <dd>
                   <strong>{detailOrder.customer_name}</strong> ·{' '}
-                  <a
-                    href={`tel:${detailOrder.customer_phone}`}
-                    dir="ltr"
-                    className="text-button"
-                    style={MONO_TEXT_STYLE}
-                  >
+                  <a href={`tel:${detailOrder.customer_phone}`} dir="ltr" className="text-button pos-mono">
                     {detailOrder.customer_phone}
                   </a>
-                </span>
+                </dd>
               </div>
               <div>
-                <span className="muted">{pt('landmarkLabel')}</span>
-                <span>
+                <dt>{pt('landmarkLabel')}</dt>
+                <dd>
                   {detailOrder.landmark_text}
                   {detailOrder.leave_at_gate ? ` · ${t('courier.gateOnly')}` : ''}
-                </span>
+                </dd>
               </div>
               <div>
-                <span className="muted">{pt('paymentLabel')}</span>
-                <span className="number-value">
+                <dt>{pt('paymentLabel')}</dt>
+                <dd className="tabular">
                   {formatAfn(detailOrder.total_afn, lang)} (
                   {ui.payMethods[detailOrder.payment_method] || detailOrder.payment_method}) ·{' '}
                   {pt('courierChangeDrawer')}: {formatAfn(detailOrder.courier_change_afn, lang)}
-                </span>
+                </dd>
               </div>
-            </div>
+            </dl>
 
-            <div style={{ display: 'grid', gap: 8 }}>
+            <div className="pos-section">
               <strong>{pt('itemsLabel')}</strong>
-              <div className="table-scroll">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>{pt('colItemName')}</th>
-                      <th>{pt('barcodeShort')}</th>
-                      <th className="right number-value">{pt('colQtyUnit')}</th>
+              <ul className="pos-ledger">
+                {(detailOrder.items || []).map((it, idx) => {
+                  const bc = it.barcode || `ITEM-${it.product_id}`;
+                  const checked = (scanMap[detailOrder.id] || []).includes(bc);
+                  return (
+                    <li key={idx}>
+                      <div className="pos-ledger-main">
+                        <strong>{pickLocalized(it, 'name', lang) || it.name_ru}</strong>
+                        <span className="pos-ledger-note">
+                          <Mono>{bc}</Mono> · {fmtCount(it.qty, lang)}{' '}
+                          {t(`pos.unit.${it.sale_unit || 'unit'}`, it.sale_unit || 'unit')}
+                        </span>
+                      </div>
                       {detailOrder.status === 'new' && (
-                        <th className="right" style={{ textAlign: 'end' }}>
-                          {ui.colAction}
-                        </th>
+                        <button
+                          type="button"
+                          className={`button small ${checked ? 'primary' : 'secondary'}`}
+                          onClick={() => handleScanToggle(detailOrder.id, bc)}
+                        >
+                          {checked ? pt('scanOk') : pt('scanDo')}
+                        </button>
                       )}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {(detailOrder.items || []).map((it, idx) => {
-                      const bc = it.barcode || `ITEM-${it.product_id}`;
-                      const checked = (scanMap[detailOrder.id] || []).includes(bc);
-                      return (
-                        <tr key={idx}>
-                          <td>
-                            <strong>{pickLocalized(it, 'name', lang) || it.name_ru}</strong>
-                          </td>
-                          <td>
-                            <code dir="ltr" style={CODE_PILL_STYLE}>
-                              {bc}
-                            </code>
-                          </td>
-                          <td className="right number-value">
-                            {fmtCount(it.qty, lang)}{' '}
-                            {t(`pos.unit.${it.sale_unit || 'unit'}`, it.sale_unit || 'unit')}
-                          </td>
-                          {detailOrder.status === 'new' && (
-                            <td className="right" style={{ textAlign: 'end' }}>
-                              <div className="row-actions" style={ROW_ACTIONS_STYLE}>
-                                <button
-                                  type="button"
-                                  className={`button small ${checked ? 'primary' : 'secondary'}`}
-                                  onClick={() => handleScanToggle(detailOrder.id, bc)}
-                                >
-                                  {checked ? pt('scanOk') : pt('scanDo')}
-                                </button>
-                              </div>
-                            </td>
-                          )}
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                    </li>
+                  );
+                })}
+              </ul>
             </div>
 
             {detailOrder.status === 'new' && (
-              <>
-                <div className="field" style={{ maxWidth: 240 }}>
-                  <label htmlFor="pick-seal-input">{pt('sealInputLabel')}</label>
-                  <input
-                    id="pick-seal-input"
-                    type="text"
-                    dir="ltr"
-                    style={MONO_TEXT_STYLE}
-                    value={sealInputs[detailOrder.id] ?? detailOrder.halal_seal_code ?? '#882'}
-                    onChange={(e) =>
-                      setSealInputs((prev) => ({ ...prev, [detailOrder.id]: e.target.value }))
-                    }
-                    placeholder="#882"
-                  />
-                </div>
-
-                <div className="modal-actions">
-                  <button
-                    type="button"
-                    className="button secondary"
-                    onClick={() => setDetailOrderId(null)}
-                  >
-                    {t('common.cancel')}
-                  </button>
-                  <button
-                    type="button"
-                    className="button primary"
-                    disabled={pickingId === detailOrder.id}
-                    onClick={() => handlePickOrder(detailOrder)}
-                  >
-                    {pickingId === detailOrder.id ? '…' : t('pos.pickScanConfirm')}
-                  </button>
-                </div>
-              </>
+              <div className="field">
+                <label htmlFor="pick-seal-input">{pt('sealInputLabel')}</label>
+                <input
+                  id="pick-seal-input"
+                  type="text"
+                  dir="ltr"
+                  style={{ ...MONO_TEXT_STYLE, fontSize: 16 }}
+                  value={sealInputs[detailOrder.id] ?? detailOrder.halal_seal_code ?? '#882'}
+                  onChange={(e) =>
+                    setSealInputs((prev) => ({ ...prev, [detailOrder.id]: e.target.value }))
+                  }
+                  placeholder="#882"
+                />
+              </div>
             )}
           </div>
         )}

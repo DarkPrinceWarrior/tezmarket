@@ -140,15 +140,12 @@ export function ThermalReceiptModal({ open, onClose, receipt, store, lang, dir, 
       dir={dir}
       footer={
         <>
-          <button type="button" className="button secondary" onClick={onClose}>
-            {t('common.close')}
-          </button>
-          <button type="button" className="button secondary" onClick={copyReceiptText}>
+          <button type="button" className="button secondary pos-receipt-action" onClick={copyReceiptText}>
             {copied ? pt('receiptCopied') : pt('receiptCopyWhatsapp')}
           </button>
           <button
             type="button"
-            className="button primary"
+            className="button primary pos-receipt-action"
             style={{
               background: 'var(--brand, #18181B)',
               borderColor: 'var(--brand, #18181B)',
@@ -161,14 +158,14 @@ export function ThermalReceiptModal({ open, onClose, receipt, store, lang, dir, 
         </>
       }
     >
-      <div
-        style={{
-          background: 'var(--canvas, #F7F8FA)',
-          border: '1px solid var(--line-subtle, #EEF0F4)',
-          borderRadius: 12,
-          padding: '20px 14px',
-        }}
-      >
+      <div className="pos-receipt-stage">
+        <style>{`
+          .pos-receipt-stage { padding: 4px 0; }
+          .pos-receipt-action { min-height: 48px; flex: 1 1 0; }
+          @media (max-width: 699px) {
+            .pos-receipt-stage .thermal-receipt { box-shadow: none !important; }
+          }
+        `}</style>
         <div
           className="thermal-receipt"
           style={{

@@ -6,7 +6,16 @@ import {
   normalizeDigits,
   toPersianDigits,
 } from '../../api.js';
-import { Badge, DropdownSelect, EmptyState, Modal } from '../../components/SharedUI.jsx';
+import {
+  Badge,
+  DataCard,
+  DataCardList,
+  DropdownSelect,
+  EmptyState,
+  Modal,
+  StatStrip,
+} from '../../components/SharedUI.jsx';
+import { Feedback, Mono, PanelFilters, PanelHeader, useIsPhone } from './panelKit.jsx';
 import { KABUL_NAHIAS, getNahiaName } from '../express/expressLocale.js';
 import { createPosT } from './posLocale.js';
 
@@ -165,62 +174,12 @@ const MONO_INPUT_STYLE = {
   fontVariantNumeric: 'tabular-nums',
 };
 
-const HEADER_BTN_STYLE = {
-  minHeight: 38,
-  height: 38,
-  paddingBlock: 0,
-};
-
-const TOOLBAR_STYLE = {
-  padding: '16px 20px',
-  gap: 12,
-  alignItems: 'center',
-};
-
-const SEARCH_BOX_STYLE = {
-  minHeight: 38,
-  height: 38,
-  minWidth: 'min(100%, 300px)',
-  maxWidth: 380,
-  flex: '1 1 300px',
-};
-
-const TABS_TRACK_STYLE = {
-  minHeight: 38,
-  padding: 3,
-  alignItems: 'center',
-};
-
-const TAB_BTN_STYLE = {
-  minHeight: 30,
-  padding: '4px 12px',
-};
-
 const ROW_ACTIONS_STYLE = {
   display: 'inline-flex',
   alignItems: 'center',
   justifyContent: 'flex-end',
   gap: 8,
 };
-
-function SearchIcon() {
-  return (
-    <svg
-      width="16"
-      height="16"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <circle cx="11" cy="11" r="8" />
-      <path d="m21 21-4.3-4.3" />
-    </svg>
-  );
-}
 
 function fmtCount(val, lang) {
   const s = String(val ?? 0);
@@ -259,6 +218,7 @@ export function NasiyaLedgerPanel({
   const [whatsappCustomer, setWhatsappCustomer] = useState(null);
   const [copied, setCopied] = useState(false);
   const [feedback, setFeedback] = useState(null);
+  const isPhone = useIsPhone();
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -383,158 +343,147 @@ export function NasiyaLedgerPanel({
     );
   };
 
-  return (
-    <div className="overview-page" style={{ display: 'grid', gap: 20, minWidth: 0 }}>
-      <section
-        className="page-intro"
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: '12px 16px',
-          marginBottom: 0,
-        }}
+  const debtOf = (c) => Number(c.balance_afn || 0);
+  const openRepay = (c) => {
+    setRepayTarget(c);
+    setRepayAmount(String(c.balance_afn));
+    setRepayNote('');
+    setRepayError('');
+  };
+  const customerActions = (c) => (
+    <>
+      <button
+        type="button"
+        className="button primary small"
+        disabled={debtOf(c) <= 0}
+        onClick={() => openRepay(c)}
       >
-        <h1 style={{ margin: 0, lineHeight: 1.2 }}>{ui.pageTitle}</h1>
-        <div className="toolbar-actions" style={{ flexWrap: 'wrap', gap: 10 }}>
-          <button
-            type="button"
-            className="button secondary"
-            style={HEADER_BTN_STYLE}
-            onClick={handleRefresh}
-            disabled={refreshing}
-          >
-            {t('common.refresh')}
-          </button>
-          <button
-            type="button"
-            className="button primary"
-            style={HEADER_BTN_STYLE}
-            onClick={() => setCreateOpen(true)}
-          >
+        {ui.repayBtn}
+      </button>
+      <button type="button" className="button secondary small" onClick={() => setHistoryTarget(c)}>
+        {ui.historyBtn}
+      </button>
+    </>
+  );
+  const closeRepay = () => {
+    setRepayTarget(null);
+    setRepayError('');
+  };
+  const closeWhatsapp = () => {
+    setWhatsappCustomer(null);
+    setCopied(false);
+  };
+  const freeShare =
+    summary.totalReceivable + summary.freeLimitAfn > 0
+      ? summary.totalReceivable / (summary.totalReceivable + summary.freeLimitAfn)
+      : 0;
+
+  const emptyState = (
+    <EmptyState
+      title={t('common.empty')}
+      subtitle={nasiyaCustomers.length === 0 ? ui.emptySub : ui.noFilteredSub}
+      action={
+        nasiyaCustomers.length === 0 ? (
+          <button type="button" className="button primary small" onClick={() => setCreateOpen(true)}>
             {ui.newClientBtn}
           </button>
-        </div>
-      </section>
-
-      {feedback && (
-        <div
-          className={`notice ${feedback.tone === 'error' ? 'error' : 'success'}`}
-          style={{
-            margin: 0,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 12,
-          }}
-        >
-          <span>{feedback.text}</span>
+        ) : (
           <button
             type="button"
-            className="icon-button"
-            onClick={() => setFeedback(null)}
-            aria-label={t('common.close')}
+            className="button secondary small"
+            onClick={() => {
+              setSearchQuery('');
+              setDebtFilter('all');
+            }}
           >
-            ×
+            {ui.resetFilterBtn}
           </button>
-        </div>
-      )}
+        )
+      }
+    />
+  );
 
-      <div className="metric-ledger" style={{ marginBottom: 0 }}>
-        <div className="metric-cell">
-          <strong className="tabular">{formatAfn(summary.totalReceivable, lang)}</strong>
-          <div className="metric-cell-bottom">
-            <span style={{ fontSize: '12.5px', color: 'var(--muted, #666C7A)' }}>
-              {ui.metricTotalDebt}
-            </span>
-          </div>
-        </div>
-        <div className="metric-cell">
-          <strong className="tabular">{fmtCount(summary.activeDebtors, lang)}</strong>
-          <div className="metric-cell-bottom">
-            <span style={{ fontSize: '12.5px', color: 'var(--muted, #666C7A)' }}>
-              {ui.metricDebtors}
-            </span>
-          </div>
-        </div>
-        <div className="metric-cell">
-          <strong className="tabular">{formatAfn(summary.freeLimitAfn, lang)}</strong>
-          <div className="metric-cell-bottom">
-            <span style={{ fontSize: '12.5px', color: 'var(--muted, #666C7A)' }}>
-              {ui.metricFreeLimit}
-            </span>
-          </div>
-        </div>
-      </div>
+  return (
+    <div className="overview-page pos-panel">
+      <PanelHeader
+        title={ui.pageTitle}
+        hideTitleOnPhone
+        onRefresh={handleRefresh}
+        refreshing={refreshing}
+        refreshLabel={t('common.refresh')}
+        primary={{ label: ui.newClientBtn, onClick: () => setCreateOpen(true) }}
+      />
 
-      <section className="data-panel">
-        <div className="data-toolbar" style={TOOLBAR_STYLE}>
-          <label className="search-box" style={SEARCH_BOX_STYLE}>
-            <SearchIcon />
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={ui.searchPh}
-              aria-label={ui.searchPh}
-            />
-          </label>
-          <div
-            className="workspace-tabs"
-            role="tablist"
-            aria-label={ui.pageTitle}
-            style={TABS_TRACK_STYLE}
-          >
-            {[
-              { id: 'all', label: ui.filterAll },
-              { id: 'with_debt', label: ui.filterWithDebt },
-              { id: 'zero_debt', label: ui.filterNoDebt },
-            ].map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                role="tab"
-                style={TAB_BTN_STYLE}
-                aria-selected={debtFilter === f.id}
-                aria-current={debtFilter === f.id ? 'page' : undefined}
-                className={debtFilter === f.id ? 'is-active' : ''}
-                onClick={() => setDebtFilter(f.id)}
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>
-        </div>
+      <Feedback feedback={feedback} onClose={() => setFeedback(null)} closeLabel={t('common.close')} />
 
-        {filteredCustomers.length === 0 ? (
-          <EmptyState
-            title={t('common.empty')}
-            subtitle={nasiyaCustomers.length === 0 ? ui.emptySub : ui.noFilteredSub}
-            action={
-              nasiyaCustomers.length === 0 ? (
-                <button
-                  type="button"
-                  className="button primary small"
-                  onClick={() => setCreateOpen(true)}
-                >
-                  {ui.newClientBtn}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="button secondary small"
-                  onClick={() => {
-                    setSearchQuery('');
-                    setDebtFilter('all');
-                  }}
-                >
-                  {ui.resetFilterBtn}
-                </button>
-              )
-            }
-          />
-        ) : (
+      <StatStrip
+        label={ui.pageTitle}
+        items={[
+          {
+            key: 'debt',
+            label: ui.metricTotalDebt,
+            value: formatAfn(summary.totalReceivable, lang),
+            tone: 'warning',
+            progress: freeShare,
+          },
+          {
+            key: 'debtors',
+            label: ui.metricDebtors,
+            value: fmtCount(summary.activeDebtors, lang),
+            ring: nasiyaCustomers.length ? summary.activeDebtors / nasiyaCustomers.length : 0,
+          },
+          {
+            key: 'free',
+            label: ui.metricFreeLimit,
+            value: formatAfn(summary.freeLimitAfn, lang),
+            tone: 'success',
+          },
+        ]}
+      />
+
+      <PanelFilters
+        search={searchQuery}
+        onSearch={setSearchQuery}
+        placeholder={ui.searchPh}
+        ariaLabel={ui.pageTitle}
+        value={debtFilter}
+        onChange={setDebtFilter}
+        options={[
+          { value: 'all', label: ui.filterAll },
+          { value: 'with_debt', label: ui.filterWithDebt },
+          { value: 'zero_debt', label: ui.filterNoDebt },
+        ]}
+      />
+
+      {filteredCustomers.length === 0 ? (
+        emptyState
+      ) : isPhone ? (
+        <DataCardList label={ui.pageTitle}>
+          {filteredCustomers.map((c) => {
+            const bal = debtOf(c);
+            return (
+              <DataCard
+                key={c.id}
+                title={c.name}
+                subtitle={getNahiaName(c.nahia, lang)}
+                status={
+                  bal > 0
+                    ? { tone: 'warning', label: ui.filterWithDebt }
+                    : { tone: 'success', label: ui.filterNoDebt }
+                }
+                amount={formatAfn(bal, lang)}
+                amountSub={ui.colDebt}
+                facts={[
+                  { label: ui.colPhone, value: <Mono>{c.phone}</Mono> },
+                  { label: ui.colLimit, value: formatAfn(c.credit_limit_afn, lang) },
+                ]}
+                actions={customerActions(c)}
+              />
+            );
+          })}
+        </DataCardList>
+      ) : (
+        <section className="data-panel">
           <div className="table-scroll">
             <table className="data-table">
               <thead>
@@ -550,7 +499,7 @@ export function NasiyaLedgerPanel({
               </thead>
               <tbody>
                 {filteredCustomers.map((c) => {
-                  const bal = Number(c.balance_afn || 0);
+                  const bal = debtOf(c);
                   return (
                     <tr key={c.id}>
                       <td>
@@ -576,26 +525,7 @@ export function NasiyaLedgerPanel({
                       </td>
                       <td className="right" style={{ textAlign: 'end' }}>
                         <div className="row-actions" style={ROW_ACTIONS_STYLE}>
-                          <button
-                            type="button"
-                            className="button primary small"
-                            disabled={bal <= 0}
-                            onClick={() => {
-                              setRepayTarget(c);
-                              setRepayAmount(String(c.balance_afn));
-                              setRepayNote('');
-                              setRepayError('');
-                            }}
-                          >
-                            {ui.repayBtn}
-                          </button>
-                          <button
-                            type="button"
-                            className="button secondary small"
-                            onClick={() => setHistoryTarget(c)}
-                          >
-                            {ui.historyBtn}
-                          </button>
+                          {customerActions(c)}
                         </div>
                       </td>
                     </tr>
@@ -604,92 +534,82 @@ export function NasiyaLedgerPanel({
               </tbody>
             </table>
           </div>
-        )}
-      </section>
+        </section>
+      )}
 
-      {/* New Client Modal */}
+      {/* New client sheet */}
       <Modal
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         title={pt('newDebtorTitle')}
-        subtitle={ui.createSubtitle}
         dir={resolvedDir}
-      >
-        <form onSubmit={handleCreateCustomer} style={{ display: 'grid', gap: 16 }}>
-          <div
-            className="form-grid"
-            style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))' }}
-          >
-            <div className="field">
-              <label htmlFor="nasiya-name-input">{pt('neighborNamePh')}</label>
-              <input
-                id="nasiya-name-input"
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder={ui.nameExamplePh}
-                required
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="nasiya-nahia-select">{pt('nahiaPh')}</label>
-              <DropdownSelect
-                id="nasiya-nahia-select"
-                ariaLabel={pt('nahiaPh')}
-                value={nahia}
-                options={nahiaOptions}
-                onChange={(e) => setNahia(String(e?.target?.value ?? e?.value ?? 'Shahr-e-Naw'))}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="nasiya-phone-input">{pt('phoneLabel')}</label>
-              <input
-                id="nasiya-phone-input"
-                type="text"
-                dir="ltr"
-                style={MONO_INPUT_STYLE}
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="+93700..."
-                required
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="nasiya-limit-input">{t('pos.nasiyaLimit')}</label>
-              <input
-                id="nasiya-limit-input"
-                type="text"
-                dir="ltr"
-                style={MONO_INPUT_STYLE}
-                value={creditLimit}
-                onChange={(e) => setCreditLimit(e.target.value)}
-                placeholder={ui.limitExamplePh}
-              />
-            </div>
-          </div>
-
-          <div className="modal-actions">
-            <button
-              type="button"
-              className="button secondary"
-              onClick={() => setCreateOpen(false)}
-            >
+        footer={
+          <>
+            <button type="button" className="button secondary" onClick={() => setCreateOpen(false)}>
               {t('common.cancel')}
             </button>
-            <button type="submit" className="button primary" disabled={creating}>
+            <button type="submit" form="nasiya-create-form" className="button primary" disabled={creating}>
               {pt('addNasiyaBtn')}
             </button>
+          </>
+        }
+      >
+        <form id="nasiya-create-form" onSubmit={handleCreateCustomer} className="pos-sheet-form">
+          <div className="field">
+            <label htmlFor="nasiya-name-input">{pt('neighborNamePh')}</label>
+            <input
+              id="nasiya-name-input"
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder={ui.nameExamplePh}
+              required
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="nasiya-nahia-select">{pt('nahiaPh')}</label>
+            <DropdownSelect
+              id="nasiya-nahia-select"
+              ariaLabel={pt('nahiaPh')}
+              value={nahia}
+              options={nahiaOptions}
+              onChange={(e) => setNahia(String(e?.target?.value ?? e?.value ?? 'Shahr-e-Naw'))}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="nasiya-phone-input">{pt('phoneLabel')}</label>
+            <input
+              id="nasiya-phone-input"
+              type="tel"
+              inputMode="tel"
+              dir="ltr"
+              style={MONO_INPUT_STYLE}
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="+93700..."
+              required
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="nasiya-limit-input">{t('pos.nasiyaLimit')}</label>
+            <input
+              id="nasiya-limit-input"
+              type="text"
+              inputMode="decimal"
+              dir="ltr"
+              style={MONO_INPUT_STYLE}
+              value={creditLimit}
+              onChange={(e) => setCreditLimit(e.target.value)}
+              placeholder={ui.limitExamplePh}
+            />
           </div>
         </form>
       </Modal>
 
-      {/* Repay Modal */}
+      {/* Repay sheet */}
       <Modal
         open={Boolean(repayTarget)}
-        onClose={() => {
-          setRepayTarget(null);
-          setRepayError('');
-        }}
+        onClose={closeRepay}
         title={t('pos.nasiyaRepay')}
         subtitle={
           repayTarget
@@ -697,13 +617,24 @@ export function NasiyaLedgerPanel({
             : ''
         }
         dir={resolvedDir}
+        footer={
+          <>
+            <button type="button" className="button secondary" onClick={closeRepay}>
+              {t('common.cancel')}
+            </button>
+            <button type="submit" form="nasiya-repay-form" className="button primary" disabled={repaying}>
+              {repaying ? '…' : t('common.confirm')}
+            </button>
+          </>
+        }
       >
-        <form onSubmit={handleRepay} style={{ display: 'grid', gap: 16 }}>
+        <form id="nasiya-repay-form" onSubmit={handleRepay} className="pos-sheet-form">
           <div className="field">
             <label htmlFor="nasiya-repay-amount">{pt('repayAmountPh')}</label>
             <input
               id="nasiya-repay-amount"
               type="text"
+              inputMode="decimal"
               dir="ltr"
               style={MONO_INPUT_STYLE}
               value={repayAmount}
@@ -715,7 +646,7 @@ export function NasiyaLedgerPanel({
               required
             />
             {repayTarget && Number(repayTarget.balance_afn) > 0 && (
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+              <div className="pos-chip-row">
                 <button
                   type="button"
                   className="button secondary small"
@@ -755,25 +686,10 @@ export function NasiyaLedgerPanel({
               placeholder={pt('repayNotePh')}
             />
           </div>
-          <div className="modal-actions">
-            <button
-              type="button"
-              className="button secondary"
-              onClick={() => {
-                setRepayTarget(null);
-                setRepayError('');
-              }}
-            >
-              {t('common.cancel')}
-            </button>
-            <button type="submit" className="button primary" disabled={repaying}>
-              {repaying ? '…' : t('common.confirm')}
-            </button>
-          </div>
         </form>
       </Modal>
 
-      {/* Ledger History Modal */}
+      {/* Ledger history sheet */}
       <Modal
         open={Boolean(historyTarget)}
         onClose={() => setHistoryTarget(null)}
@@ -781,118 +697,68 @@ export function NasiyaLedgerPanel({
         subtitle={
           historyTarget ? (
             <span>
-              {historyTarget.name} ·{' '}
-              <span dir="ltr" style={MONO_INPUT_STYLE}>
-                {historyTarget.phone}
-              </span>
+              {historyTarget.name} · <Mono>{historyTarget.phone}</Mono>
             </span>
           ) : (
             ''
           )
         }
         dir={resolvedDir}
-        wide
+        footer={
+          historyTarget ? (
+            <button
+              type="button"
+              className="button primary"
+              onClick={() => {
+                const target = historyTarget;
+                setHistoryTarget(null);
+                setWhatsappCustomer(target);
+              }}
+            >
+              <span dir="ltr">{ui.whatsappBtn}</span>
+            </button>
+          ) : null
+        }
       >
-        {historyTarget && (
-          <div style={{ display: 'grid', gap: 16 }}>
-            {!Array.isArray(historyTarget.ledger) || historyTarget.ledger.length === 0 ? (
-              <EmptyState title={pt('noHistory')} />
-            ) : (
-              <div className="table-scroll">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>{pt('colDate')}</th>
-                      <th>{pt('colLastEntry')}</th>
-                      <th className="right number-value">{pt('colAmount')}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {historyTarget.ledger.map((l) => {
-                      const isRepay = l.entry_type === 'repayment';
-                      return (
-                        <tr key={l.id}>
-                          <td>{formatDualDate(l.created_at, lang)}</td>
-                          <td>
-                            <span
-                              style={{
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: 8,
-                                flexWrap: 'wrap',
-                              }}
-                            >
-                              <Badge tone={isRepay ? 'emerald' : 'saffron'}>
-                                {isRepay ? pt('repayEntry') : pt('chargeEntry')}
-                              </Badge>
-                              {l.note ? (
-                                <span style={{ color: 'var(--muted, #666C7A)', fontSize: 13 }}>
-                                  {l.note}
-                                </span>
-                              ) : null}
-                            </span>
-                          </td>
-                          <td className="right number-value">
-                            {isRepay ? '−' : '+'}
-                            {formatAfn(l.amount_afn, lang)}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-
-            <div className="modal-actions">
-              <button
-                type="button"
-                className="button secondary"
-                onClick={() => {
-                  const target = historyTarget;
-                  setHistoryTarget(null);
-                  setWhatsappCustomer(target);
-                }}
-              >
-                <span dir="ltr">{ui.whatsappBtn}</span>
-              </button>
-              <button
-                type="button"
-                className="button primary"
-                onClick={() => setHistoryTarget(null)}
-              >
-                {t('common.close')}
-              </button>
+        {historyTarget &&
+          (!Array.isArray(historyTarget.ledger) || historyTarget.ledger.length === 0 ? (
+            <div className="pos-empty-flat">
+              <EmptyState compact title={pt('noHistory')} />
             </div>
-          </div>
-        )}
+          ) : (
+            <ul className="pos-ledger" aria-label={pt('historyModalTitle')}>
+              {historyTarget.ledger.map((l) => {
+                const isRepay = l.entry_type === 'repayment';
+                return (
+                  <li key={l.id}>
+                    <div className="pos-ledger-main">
+                      <span className="pos-ledger-date">{formatDualDate(l.created_at, lang)}</span>
+                      <Badge tone={isRepay ? 'emerald' : 'saffron'}>
+                        {isRepay ? pt('repayEntry') : pt('chargeEntry')}
+                      </Badge>
+                      {l.note ? <span className="pos-ledger-note">{l.note}</span> : null}
+                    </div>
+                    <strong className="tabular pos-ledger-amount" dir="ltr">
+                      {isRepay ? '−' : '+'}
+                      {formatAfn(l.amount_afn, lang)}
+                    </strong>
+                  </li>
+                );
+              })}
+            </ul>
+          ))}
       </Modal>
 
-      {/* WhatsApp Dari / RU Statement Modal */}
+      {/* WhatsApp statement sheet */}
       <Modal
         open={Boolean(whatsappCustomer)}
-        onClose={() => {
-          setWhatsappCustomer(null);
-          setCopied(false);
-        }}
+        onClose={closeWhatsapp}
         title={t('pos.nasiyaWhatsapp')}
-        subtitle={
-          whatsappCustomer?.phone ? (
-            <span dir="ltr" style={MONO_INPUT_STYLE}>
-              {whatsappCustomer.phone}
-            </span>
-          ) : (
-            ''
-          )
-        }
+        subtitle={whatsappCustomer?.phone ? <Mono>{whatsappCustomer.phone}</Mono> : ''}
         dir={resolvedDir}
-      >
-        {whatsappCustomer && (
-          <div style={{ display: 'grid', gap: 16 }}>
-            <div className="field">
-              <textarea rows={6} readOnly value={buildWhatsappText(whatsappCustomer)} />
-            </div>
-            <div className="modal-actions">
+        footer={
+          whatsappCustomer ? (
+            <>
               <button
                 type="button"
                 className="button secondary"
@@ -917,7 +783,13 @@ export function NasiyaLedgerPanel({
               >
                 {pt('openWhatsapp')}
               </a>
-            </div>
+            </>
+          ) : null
+        }
+      >
+        {whatsappCustomer && (
+          <div className="field">
+            <textarea rows={6} readOnly value={buildWhatsappText(whatsappCustomer)} />
           </div>
         )}
       </Modal>

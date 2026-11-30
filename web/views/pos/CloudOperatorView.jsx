@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   apiFetch,
   formatAfn,
@@ -9,23 +9,33 @@ import {
   pickLocalized,
   toPersianDigits,
 } from '../../api.js';
-import { Badge, DropdownSelect, EmptyState, Modal } from '../../components/SharedUI.jsx';
+import {
+  Badge,
+  DataCard,
+  DataCardList,
+  DropdownSelect,
+  EmptyState,
+  Modal,
+  PageHeader,
+  Segmented,
+  StatStrip,
+} from '../../components/SharedUI.jsx';
 import { getNahiaName } from '../express/expressLocale.js';
 import { createPosT } from './posLocale.js';
 
 const CHART_COLORS = {
-  cobaltStart: '#3B82F6',
-  cobalt: '#2563EB',
-  cobaltTrend: '#1D4ED8',
-  violet: '#7C3AED',
-  sky: '#0EA5E9',
-  rose: '#F43F5E',
-  grid: '#EEF1F6',
-  baseline: '#DFE3EA',
-  track: '#EEF1F6',
-  tick: '#666C7A',
-  label: '#3B3F4A',
-  value: '#111318',
+  cobaltStart: 'var(--ink, #111318)',
+  cobalt: 'var(--ink, #111318)',
+  cobaltTrend: 'var(--brand-accent, #FF335F)',
+  violet: 'var(--muted, #666C7A)',
+  sky: 'var(--ink, #111318)',
+  rose: 'var(--danger, #E11D48)',
+  grid: 'var(--line-subtle, #EEF0F4)',
+  baseline: 'var(--line, #E4E7EC)',
+  track: 'var(--line-subtle, #EEF0F4)',
+  tick: 'var(--muted, #666C7A)',
+  label: 'var(--ink, #111318)',
+  value: 'var(--ink, #111318)',
 };
 
 const SCALE_PROJECTIONS = [
@@ -48,8 +58,18 @@ const CLOUD_COPY = {
     tabOverview: 'Обзор',
     tabScanners: 'Сканеры',
     tabWallets: 'Кошельки',
-    tabAudit: 'Аудит чеков',
+    tabAudit: 'Аудит',
     tabTax: 'Налоги',
+    ledgerStores: 'Точки в сети',
+    chartSwitchLabel: 'График',
+    chartTabPayback: 'Окупаемость',
+    chartTabScale: 'Масштаб',
+    compareTitle: 'Выручка по точкам',
+    hashOkShort: 'Целостна',
+    hashFailShort: 'Нарушена',
+    auditViewReceipts: 'Чеки',
+    auditViewVoids: 'Отмены',
+    colBarcode: 'Штрихкод',
     crumbs: {
       overview: 'Обзор',
       scanners: 'Сканеры',
@@ -194,8 +214,18 @@ const CLOUD_COPY = {
     tabOverview: 'نمای کلی',
     tabScanners: 'اسکنرها',
     tabWallets: 'کیف‌پول‌ها',
-    tabAudit: 'تفتیش بل‌ها',
+    tabAudit: 'تفتیش',
     tabTax: 'مالیات',
+    ledgerStores: 'فروشگاه‌های آنلاین',
+    chartSwitchLabel: 'نمودار',
+    chartTabPayback: 'بازگشت سرمایه',
+    chartTabScale: 'گسترش',
+    compareTitle: 'درآمد به تفکیک فروشگاه',
+    hashOkShort: 'سالم',
+    hashFailShort: 'مختل',
+    auditViewReceipts: 'بل‌ها',
+    auditViewVoids: 'لغوها',
+    colBarcode: 'بارکد',
     crumbs: {
       overview: 'نمای کلی',
       scanners: 'اسکنرها',
@@ -334,8 +364,18 @@ const CLOUD_COPY = {
     tabOverview: 'کتنه',
     tabScanners: 'سکنرونه',
     tabWallets: 'والټونه',
-    tabAudit: 'د بلونو پلټنه',
+    tabAudit: 'پلټنه',
     tabTax: 'مالیات',
+    ledgerStores: 'آنلاین پلورنځي',
+    chartSwitchLabel: 'چارټ',
+    chartTabPayback: 'بیرته ګټه',
+    chartTabScale: 'پراختیا',
+    compareTitle: 'د پلورنځي له مخې عاید',
+    hashOkShort: 'سالمه',
+    hashFailShort: 'ماته شوې',
+    auditViewReceipts: 'بلونه',
+    auditViewVoids: 'لغوه',
+    colBarcode: 'بارکوډ',
     crumbs: {
       overview: 'کتنه',
       scanners: 'سکنرونه',
@@ -474,8 +514,18 @@ const CLOUD_COPY = {
     tabOverview: 'Overview',
     tabScanners: 'Scanners',
     tabWallets: 'Wallets',
-    tabAudit: 'Receipt Audit',
+    tabAudit: 'Audit',
     tabTax: 'Taxes',
+    ledgerStores: 'Stores online',
+    chartSwitchLabel: 'Chart',
+    chartTabPayback: 'Payback',
+    chartTabScale: 'Scale',
+    compareTitle: 'Revenue by store',
+    hashOkShort: 'Intact',
+    hashFailShort: 'Broken',
+    auditViewReceipts: 'Receipts',
+    auditViewVoids: 'Voids',
+    colBarcode: 'Barcode',
     crumbs: {
       overview: 'Overview',
       scanners: 'Scanners',
@@ -621,6 +671,22 @@ function formatLocalCount(n, lang) {
   return lang === 'fa' || lang === 'ps' ? toPersianDigits(str) : str;
 }
 
+function useIsPhone() {
+  const query = '(max-width: 768px)';
+  const [matches, setMatches] = useState(
+    () => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(query).matches
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+    const mq = window.matchMedia(query);
+    const onChange = (e) => setMatches(e.matches);
+    setMatches(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+  return matches;
+}
+
 function usePlotWidth(initial = 500) {
   const ref = useRef(null);
   const [width, setWidth] = useState(initial);
@@ -630,7 +696,7 @@ function usePlotWidth(initial = 500) {
     if (!node || typeof ResizeObserver === 'undefined') return undefined;
     const observer = new ResizeObserver((entries) => {
       const w = entries[0]?.contentRect?.width;
-      if (w) setWidth(Math.max(260, Math.floor(w)));
+      if (w) setWidth(Math.max(240, Math.floor(w)));
     });
     observer.observe(node);
     return () => observer.disconnect();
@@ -708,25 +774,6 @@ function MonoPill({ children, muted = false, style }) {
   );
 }
 
-const chartCardStyle = {
-  padding: '22px 24px',
-  borderRadius: 12,
-  display: 'flex',
-  flexDirection: 'column',
-  justifyContent: 'space-between',
-  gap: 16,
-  minWidth: 0,
-};
-
-const chartTitleStyle = {
-  margin: 0,
-  fontSize: 16,
-  fontWeight: 600,
-  fontFamily: "'Plus Jakarta Sans', 'Inter', -apple-system, sans-serif",
-  letterSpacing: '-0.02em',
-  color: CHART_COLORS.value,
-};
-
 const chartLegendStyle = {
   display: 'flex',
   flexWrap: 'wrap',
@@ -755,16 +802,14 @@ function LegendDot({ color }) {
 
 function ScannerPaybackChart({ series = [], copy, lang }) {
   const [plotRef, width] = usePlotWidth(500);
-  const rawId = useId();
-  const gradId = `payback-cobalt-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
 
   if (!series.length) return null;
 
   const maxVal = Math.max(...series.map((d) => Number(d.commission_afn || 0)), 12000);
   const threshold = Number(series[0]?.risk_afn || 1325);
   const height = 256;
-  const left = 58;
-  const right = width - 18;
+  const left = width < 340 ? 50 : 58;
+  const right = width - 12;
   const top = 28;
   const plotHeight = 180;
   const baseline = top + plotHeight;
@@ -807,12 +852,6 @@ function ScannerPaybackChart({ series = [], copy, lang }) {
           aria-label={copy.paybackChartTitle}
         >
           <title>{copy.paybackChartTitle}</title>
-          <defs>
-            <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={CHART_COLORS.cobaltStart} />
-              <stop offset="100%" stopColor={CHART_COLORS.cobalt} />
-            </linearGradient>
-          </defs>
 
           {ticks.map((fraction) => {
             const val = Math.round(maxVal * fraction);
@@ -832,7 +871,7 @@ function ScannerPaybackChart({ series = [], copy, lang }) {
                   x={left - 10}
                   y={y + 4}
                   textAnchor="end"
-                  fontSize="11"
+                  fontSize="12"
                   fill={CHART_COLORS.tick}
                   style={{ fontVariantNumeric: 'tabular-nums' }}
                 >
@@ -849,7 +888,7 @@ function ScannerPaybackChart({ series = [], copy, lang }) {
             const barX = cx - barWidth / 2;
             const barY = baseline - barH;
             const showLabel = showEveryValue || idx % 2 === 1;
-            const dayLabel = `${copy.dayPrefix}${formatLocalCount(pt.day, lang)}`;
+            const dayLabel = lang === 'fa' || lang === 'ps' ? formatLocalCount(pt.day, lang) : `${copy.dayPrefix}${formatLocalCount(pt.day, lang)}`;
             return (
               <g key={pt.day}>
                 <title>{`${dayLabel}: ${formatAfn(val, lang)}`}</title>
@@ -859,7 +898,7 @@ function ScannerPaybackChart({ series = [], copy, lang }) {
                   width={barWidth}
                   height={barH}
                   rx="4"
-                  fill={`url(#${gradId})`}
+                  fill={CHART_COLORS.cobalt}
                   opacity="0.92"
                 />
                 {showLabel && (
@@ -867,7 +906,7 @@ function ScannerPaybackChart({ series = [], copy, lang }) {
                     x={cx}
                     y={barY - 9}
                     textAnchor="middle"
-                    fontSize="11"
+                    fontSize="12"
                     fontWeight="600"
                     fill={CHART_COLORS.value}
                     style={{ fontVariantNumeric: 'tabular-nums' }}
@@ -879,7 +918,7 @@ function ScannerPaybackChart({ series = [], copy, lang }) {
                   x={cx}
                   y={baseline + 22}
                   textAnchor="middle"
-                  fontSize="11"
+                  fontSize="12"
                   fill={CHART_COLORS.tick}
                   style={{ fontVariantNumeric: 'tabular-nums' }}
                 >
@@ -908,7 +947,7 @@ function ScannerPaybackChart({ series = [], copy, lang }) {
                 cy={cy}
                 r="3.2"
                 fill={CHART_COLORS.cobaltTrend}
-                stroke="#FFFFFF"
+                stroke="var(--surface, #FFFFFF)"
                 strokeWidth="1.5"
               />
             );
@@ -933,8 +972,6 @@ function ScannerPaybackChart({ series = [], copy, lang }) {
 
 function NetworkScaleChart({ copy }) {
   const [plotRef, width] = usePlotWidth(500);
-  const rawId = useId();
-  const gradId = `scale-cobalt-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
 
   const maxRevenue = 95000;
   const rowHeight = 60;
@@ -965,12 +1002,6 @@ function NetworkScaleChart({ copy }) {
           aria-label={copy.scaleChartTitle}
         >
           <title>{copy.scaleChartTitle}</title>
-          <defs>
-            <linearGradient id={gradId} x1="0" y1="0" x2="1" y2="0">
-              <stop offset="0%" stopColor={CHART_COLORS.cobaltStart} />
-              <stop offset="100%" stopColor={CHART_COLORS.cobalt} />
-            </linearGradient>
-          </defs>
 
           {SCALE_PROJECTIONS.map((stage, idx) => {
             const y = 8 + idx * rowHeight;
@@ -1018,7 +1049,7 @@ function NetworkScaleChart({ copy }) {
                   width={revFill}
                   height={9}
                   rx={4.5}
-                  fill={`url(#${gradId})`}
+                  fill={CHART_COLORS.cobalt}
                 />
                 <rect
                   x={padX}
@@ -1054,6 +1085,10 @@ export function CloudOperatorView({
   const copy = CLOUD_COPY[lang] || CLOUD_COPY.ru;
 
   const [tab, setTab] = useState('overview');
+  const [chartView, setChartView] = useState('payback');
+  const [auditView, setAuditView] = useState('receipts');
+  const isPhone = useIsPhone();
+  const tabsRef = useRef(null);
   const [overview, setOverview] = useState(null);
   const [scanners, setScanners] = useState([]);
   const [hashAudit, setHashAudit] = useState(null);
@@ -1084,7 +1119,18 @@ export function CloudOperatorView({
   const [topupAmount, setTopupAmount] = useState('500');
 
   useEffect(() => {
+    const active = tabsRef.current?.querySelector('button.is-active');
+    if (active && typeof active.scrollIntoView === 'function') {
+      active.scrollIntoView({ block: 'nearest', inline: 'center' });
+    }
+  }, [tab]);
+
+  useEffect(() => {
     if (typeof setSubCrumb !== 'function') return undefined;
+    if (tab === 'overview') {
+      setSubCrumb(null);
+      return undefined;
+    }
     const crumbLabel = copy.crumbs?.[tab] || copy.tabOverview;
     setSubCrumb({
       label: crumbLabel,
@@ -1373,40 +1419,6 @@ export function CloudOperatorView({
   const scannerSummary = overview?.scanner_summary || {};
   const selectedTopupStore = storesList.find((s) => Number(s.id) === Number(topupStoreId)) || storesList[0];
 
-  const ledgerCells = overview
-    ? [
-        {
-          id: 'gmv',
-          label: copy.ledgerGmv,
-          value: formatAfn(overview.total_gmv_afn, lang),
-          targetTab: 'overview',
-        },
-        {
-          id: 'fee',
-          label: copy.ledgerFee,
-          value: formatAfn(overview.total_fee_afn, lang),
-          targetTab: 'overview',
-        },
-        {
-          id: 'scanners',
-          label: copy.ledgerScanners,
-          value: (
-            <span dir="ltr" style={{ unicodeBidi: 'isolate' }}>
-              {formatLocalCount(scannerSummary.assigned ?? 0, lang)} /{' '}
-              {formatLocalCount(scannerSummary.total ?? 0, lang)}
-            </span>
-          ),
-          targetTab: 'scanners',
-        },
-        {
-          id: 'deposits',
-          label: copy.ledgerDeposits,
-          value: formatUsd(scannerSummary.deposits_held_usd),
-          targetTab: 'scanners',
-        },
-      ]
-    : [];
-
   const cloudTabs = [
     { id: 'overview', label: copy.tabOverview },
     { id: 'scanners', label: copy.tabScanners },
@@ -1465,84 +1477,84 @@ export function CloudOperatorView({
     },
   ];
 
-  return (
-    <div className="overview-page" style={{ display: 'flex', flexDirection: 'column', gap: 24, minWidth: 0 }}>
-      <section
-        className="page-intro"
-        style={{
-          marginBottom: 0,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 12,
-          flexWrap: 'wrap',
-        }}
-      >
-        <h1 style={{ margin: 0 }}>{copy.heroTitle}</h1>
-        {tab !== 'tax' && (
-          <div
-            className="toolbar-actions"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'flex-end',
-              gap: 10,
-              flexWrap: 'wrap',
-            }}
-          >
+  const taxHasData = taxRows.some(
+    (r) => Number(r.receipt_count || 0) > 0 || Number(r.gross_revenue_afn || 0) > 0
+  );
+  const onlineStores = storesList.filter((s) => s.online_status !== 'offline').length;
+  const maxGross = Math.max(1, ...taxRows.map((r) => Number(r.gross_revenue_afn || 0)));
+  const compareRows = [...taxRows].sort(
+    (a, b) => Number(b.gross_revenue_afn || 0) - Number(a.gross_revenue_afn || 0)
+  );
+
+  const storeState = (s) => {
+    const inGrace = Boolean(s.grace_until || Number(s.wallet_balance_afn) <= 0);
+    const isOffline = !inGrace && s.online_status === 'offline';
+    return {
+      label: inGrace ? t('cloud.grace72h') : isOffline ? copy.offlineLabel : copy.onlineLabel,
+      tone: inGrace ? 'saffron' : isOffline ? 'neutral' : 'emerald',
+    };
+  };
+
+  const scannerActions = (sc) => {
+    const isAssigned = sc.deposit_mode === 'deposit_50' || sc.deposit_mode === 'anchor_zero';
+    const hasDeposit = Number(sc.deposit_usd || 0) > 0;
+    const returnLabel = hasDeposit ? copy.returnDepositBase : copy.returnToStock;
+    return (
+      <>
+        {!isAssigned ? (
+          <button type="button" className="button secondary small" onClick={() => openAssignModal(sc)}>
+            {copy.assignPointBtn}
+          </button>
+        ) : (
+          <>
             <button
               type="button"
-              className="button secondary"
-              onClick={() => handleDownloadXlsx()}
-              style={{
-                minHeight: 38,
-                height: 38,
-                paddingInline: '10px 14px',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 8,
+              className="button secondary small"
+              onClick={() => handleReturnScanner(sc, 'intact', 0)}
+            >
+              {returnLabel}
+            </button>
+            <button
+              type="button"
+              className="button danger small"
+              title={t('cloud.returnDamaged')}
+              onClick={() => {
+                setDamageTarget(sc);
+                setRepairCostUsd('8');
               }}
             >
-              <SpreadsheetIcon />
-              <span>{copy.downloadExcelBtn}</span>
+              {copy.returnDamagedShort}
             </button>
-          </div>
+          </>
         )}
+        <button type="button" className="button secondary small" onClick={() => setActScanner(sc)}>
+          {copy.actBtnShort}
+        </button>
+      </>
+    );
+  };
+
+  const searchBox = (value, onChange, placeholder) => (
+    <label className="search-box cloud-search" aria-label={t('common.search')}>
+      <SearchIcon />
+      <input
+        type="search"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+      />
+    </label>
+  );
+
+  const tabContentKey = tab;
+
+  return (
+    <div className="overview-page cloud-page" style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
+      <section className="page-intro cloud-page-title" style={{ marginBottom: 0 }}>
+        <h1 style={{ margin: 0 }}>{copy.heroTitle}</h1>
       </section>
 
-      {ledgerCells.length > 0 && (
-        <div className="metric-ledger" style={{ marginBottom: 0 }}>
-          {ledgerCells.map((cell) => (
-            <button
-              key={cell.id}
-              type="button"
-              className="metric-cell"
-              onClick={() => {
-                setTab(cell.targetTab);
-                setFeedback(null);
-              }}
-            >
-              <strong
-                style={{
-                  fontSize: 28,
-                  fontWeight: 600,
-                  lineHeight: 1.12,
-                  letterSpacing: '-0.025em',
-                  fontVariantNumeric: 'tabular-nums',
-                  color: 'var(--ink, #111318)',
-                }}
-              >
-                {cell.value}
-              </strong>
-              <div className="metric-cell-bottom">
-                <span style={{ fontSize: 12.5, color: 'var(--muted, #666C7A)' }}>{cell.label}</span>
-              </div>
-            </button>
-          ))}
-        </div>
-      )}
-
-      <nav className="workspace-tabs" aria-label={copy.heroTitle} style={{ margin: 0 }}>
+      <nav className="workspace-tabs cloud-tabs" aria-label={copy.heroTitle} ref={tabsRef}>
         {cloudTabs.map((item) => {
           const active = tab === item.id;
           return (
@@ -1564,298 +1576,286 @@ export function CloudOperatorView({
       </nav>
 
       {feedback && (
-        <div
-          className={`notice ${feedback.tone === 'danger' ? 'error' : 'success'}`}
-          role="status"
-          style={{
-            margin: 0,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 12,
-          }}
-        >
+        <div className={`notice ${feedback.tone === 'danger' ? 'error' : 'success'} cloud-notice`} role="status">
           <span>{feedback.text}</span>
-          <button
-            type="button"
-            className="icon-button"
-            onClick={() => setFeedback(null)}
-            aria-label={t('common.close')}
-          >
+          <button type="button" className="icon-button" onClick={() => setFeedback(null)} aria-label={t('common.close')}>
             ×
           </button>
         </div>
       )}
 
-      {!overview && loading && (
-        <div className="data-panel loading-panel">{copy.loadingText}</div>
-      )}
+      {!overview && loading && <div className="data-panel loading-panel">{copy.loadingText}</div>}
 
-      {/* TAB 1: OVERVIEW (2 equal-height analytical cards) */}
-      {tab === 'overview' && overview && (
-        <div
-          className="dashboard-grid"
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 400px), 1fr))',
-            gap: 24,
-            alignItems: 'stretch',
-          }}
-        >
-          <section className="data-panel" style={chartCardStyle}>
-            <header className="ops-chart-heading" style={{ display: 'grid', gap: 4, paddingBottom: 0 }}>
-              <h2 style={chartTitleStyle}>{copy.paybackChartTitle}</h2>
-              <p style={{ margin: 0, fontSize: 12.5, lineHeight: 1.4, color: 'var(--muted, #666C7A)' }}>
-                {copy.paybackChartSub}
-              </p>
+      {/* TAB 1: OVERVIEW — stat strip, one chart (switchable), per-store comparison */}
+      {tabContentKey === 'overview' && overview && (
+        <>
+          <StatStrip
+            label={copy.heroTitle}
+            items={[
+              { key: 'gmv', label: copy.ledgerGmv, value: formatAfn(overview.total_gmv_afn, lang) },
+              {
+                key: 'fee',
+                label: copy.ledgerFee,
+                value: formatAfn(overview.total_fee_afn, lang),
+                progress: Number(overview.total_gmv_afn) > 0 ? Math.min(1, (Number(overview.total_fee_afn) / Number(overview.total_gmv_afn)) * 10) : 0,
+                tone: 'accent',
+              },
+              {
+                key: 'scanners',
+                label: copy.ledgerScanners,
+                value: (
+                  <span dir="ltr" style={{ unicodeBidi: 'isolate' }}>
+                    {formatLocalCount(scannerSummary.assigned ?? 0, lang)} / {formatLocalCount(scannerSummary.total ?? 0, lang)}
+                  </span>
+                ),
+                ring: Number(scannerSummary.total) > 0 ? Number(scannerSummary.assigned || 0) / Number(scannerSummary.total) : 0,
+                onClick: () => {
+                  setTab('scanners');
+                  setFeedback(null);
+                },
+              },
+              {
+                key: 'deposits',
+                label: copy.ledgerDeposits,
+                value: <span dir="ltr" style={{ unicodeBidi: 'isolate' }}>{formatUsd(scannerSummary.deposits_held_usd)}</span>,
+                onClick: () => {
+                  setTab('scanners');
+                  setFeedback(null);
+                },
+              },
+              {
+                key: 'online',
+                label: copy.ledgerStores,
+                value: (
+                  <span dir="ltr" style={{ unicodeBidi: 'isolate' }}>
+                    {formatLocalCount(onlineStores, lang)} / {formatLocalCount(storesList.length, lang)}
+                  </span>
+                ),
+                ring: storesList.length ? onlineStores / storesList.length : 0,
+                tone: 'success',
+              },
+            ]}
+          />
+
+          <Segmented
+            ariaLabel={copy.chartSwitchLabel}
+            value={chartView}
+            onChange={setChartView}
+            options={[
+              { value: 'payback', label: copy.chartTabPayback },
+              { value: 'scale', label: copy.chartTabScale },
+            ]}
+          />
+
+          <section className="cloud-chart" aria-labelledby="cloud-chart-title">
+            <header className="cloud-chart-head">
+              <h2 id="cloud-chart-title">{chartView === 'payback' ? copy.paybackChartTitle : copy.scaleChartTitle}</h2>
+              <p>{chartView === 'payback' ? copy.paybackChartSub : copy.scaleChartSub}</p>
             </header>
-            <ScannerPaybackChart
-              series={unitEcon.payback_30d_series}
-              copy={copy}
-              lang={lang}
-            />
+            {chartView === 'payback' ? (
+              <ScannerPaybackChart series={unitEcon.payback_30d_series} copy={copy} lang={lang} />
+            ) : (
+              <NetworkScaleChart copy={copy} lang={lang} />
+            )}
           </section>
 
-          <section className="data-panel" style={chartCardStyle}>
-            <header className="ops-chart-heading" style={{ display: 'grid', gap: 4, paddingBottom: 0 }}>
-              <h2 style={chartTitleStyle}>{copy.scaleChartTitle}</h2>
-              <p style={{ margin: 0, fontSize: 12.5, lineHeight: 1.4, color: 'var(--muted, #666C7A)' }}>
-                {copy.scaleChartSub}
-              </p>
-            </header>
-            <NetworkScaleChart copy={copy} />
-          </section>
-        </div>
+          {compareRows.length > 0 && (
+            <section className="cloud-section">
+              <PageHeader
+                title={<>{copy.compareTitle} · <bdi dir="ltr">{quarter}</bdi></>}
+                meta={formatLocalCount(compareRows.length, lang)}
+              />
+              <DataCardList className="cloud-cards" label={copy.compareTitle}>
+                {compareRows.map((row) => {
+                  const st = row.store || {};
+                  const full = storesList.find((s) => Number(s.id) === Number(st.id)) || st;
+                  const gross = Number(row.gross_revenue_afn || 0);
+                  return (
+                    <DataCard
+                      key={st.id || row.quarter}
+                      title={pickLocalized(st, 'name', lang) || st.name}
+                      subtitle={getNahiaName(st.nahia, lang)}
+                      status={storeState(full)}
+                      amount={formatAfn(gross, lang)}
+                      facts={[
+                        { label: copy.colReceipts, value: formatLocalCount(row.receipt_count || 0, lang) },
+                        { label: pt('walletLabel'), value: formatAfn(full.wallet_balance_afn, lang) },
+                      ]}
+                    >
+                      <span className="cloud-bar" aria-hidden="true">
+                        <i style={{ inlineSize: `${Math.round((gross / maxGross) * 100)}%` }} />
+                      </span>
+                    </DataCard>
+                  );
+                })}
+              </DataCardList>
+            </section>
+          )}
+        </>
       )}
 
       {/* TAB 2: SCANNERS */}
-      {tab === 'scanners' && (
-        <section className="data-panel">
-          <div className="data-toolbar">
-            <div className="toolbar-actions" style={{ flexWrap: 'wrap', alignItems: 'center', flex: '1 1 auto' }}>
-              <label
-                className="search-box"
-                aria-label={t('common.search')}
-                style={{ minWidth: 'min(100%, 300px)', minHeight: 38 }}
-              >
-                <SearchIcon />
-                <input
-                  type="search"
-                  value={scannerSearch}
-                  onChange={(e) => setScannerSearch(e.target.value)}
-                  placeholder={copy.searchScannersPh}
-                  style={{ width: '100%', minWidth: 0 }}
-                />
-              </label>
-              <div className="workspace-tabs" role="group" aria-label={copy.colStatus} style={{ margin: 0 }}>
-                {[
-                  { id: 'all', label: copy.filterAll },
-                  { id: 'active', label: copy.filterActive },
-                  { id: 'warehouse', label: copy.filterWarehouse },
-                ].map((f) => {
-                  const active = scannerFilter === f.id;
-                  return (
-                    <button
-                      key={f.id}
-                      type="button"
-                      className={active ? 'is-active' : undefined}
-                      aria-pressed={active}
-                      onClick={() => setScannerFilter(f.id)}
-                    >
-                      {f.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+      {tabContentKey === 'scanners' && (
+        <>
+          <div className="cloud-toolbar">
+            {searchBox(scannerSearch, setScannerSearch, copy.searchScannersPh)}
             <button
               type="button"
-              className="button primary small"
+              className="button primary cloud-add"
               disabled={availableScanners.length === 0}
               onClick={() => openAssignModal(null)}
-              style={{ minHeight: 38 }}
+              aria-label={copy.assignPointBtn}
+              title={copy.assignPointBtn}
             >
-              + {copy.assignPointBtn}
+              <span aria-hidden="true">+</span>
+              <span className="cloud-add-label">{copy.assignPointBtn}</span>
             </button>
           </div>
+          <Segmented
+            ariaLabel={copy.colStatus}
+            value={scannerFilter}
+            onChange={setScannerFilter}
+            options={[
+              { value: 'all', label: copy.filterAll },
+              { value: 'active', label: copy.filterActive },
+              { value: 'warehouse', label: copy.filterWarehouse },
+            ]}
+          />
 
           {filteredScanners.length === 0 ? (
             <EmptyState compact title={t('common.empty')} subtitle={copy.emptyScannersSub} />
+          ) : isPhone ? (
+            <DataCardList className="cloud-cards" label={copy.scannersToolbarTitle}>
+              {filteredScanners.map((sc) => {
+                const isAssigned = sc.deposit_mode === 'deposit_50' || sc.deposit_mode === 'anchor_zero';
+                const isDamaged = sc.condition === 'damaged';
+                return (
+                  <DataCard
+                    key={sc.id}
+                    title={<span dir="ltr" className="cloud-mono">{sc.serial_no}</span>}
+                    subtitle={resolveStoreName(sc.store_id, sc.store_name) || pt('warehouseAddress')}
+                    status={{
+                      label: isDamaged ? copy.statusDamaged : isAssigned ? copy.statusActive : copy.statusWarehouse,
+                      tone: isDamaged ? 'danger' : isAssigned ? 'emerald' : 'neutral',
+                    }}
+                    amount={<span dir="ltr">{formatUsd(sc.deposit_usd)}</span>}
+                    amountSub={copy.colDepositAmount}
+                    facts={[{ label: copy.colTariff, value: tariffLabel(sc.deposit_mode) }]}
+                    actions={scannerActions(sc)}
+                  />
+                );
+              })}
+            </DataCardList>
           ) : (
-            <div className="table-scroll">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th scope="col">{copy.colSerialNo}</th>
-                    <th scope="col">{copy.colPoint}</th>
-                    <th scope="col">{copy.colTariff}</th>
-                    <th scope="col" className="right number-value" style={{ textAlign: 'end' }}>
-                      {copy.colDepositAmount}
-                    </th>
-                    <th scope="col">{copy.colStatus}</th>
-                    <th scope="col" className="right" style={{ textAlign: 'end' }}>
-                      {copy.colActions}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredScanners.map((sc) => {
-                    const isAssigned = sc.deposit_mode === 'deposit_50' || sc.deposit_mode === 'anchor_zero';
-                    const isDamaged = sc.condition === 'damaged';
-                    const hasDeposit = Number(sc.deposit_usd || 0) > 0;
-                    const returnLabel = hasDeposit
-                      ? `${copy.returnDepositBase} (\u2066${formatUsd(sc.deposit_usd)}\u2069)`
-                      : copy.returnToStock;
-                    return (
-                      <tr key={sc.id}>
-                        <td>
-                          <MonoPill>{sc.serial_no}</MonoPill>
-                        </td>
-                        <td>{resolveStoreName(sc.store_id, sc.store_name) || pt('warehouseAddress')}</td>
-                        <td>{tariffLabel(sc.deposit_mode)}</td>
-                        <td className="number-value">
-                          <span dir="ltr">{formatUsd(sc.deposit_usd)}</span>
-                        </td>
-                        <td>
-                          <Badge tone={isDamaged ? 'danger' : isAssigned ? 'emerald' : 'neutral'}>
-                            {isDamaged
-                              ? copy.statusDamaged
-                              : isAssigned
-                              ? copy.statusActive
-                              : copy.statusWarehouse}
-                          </Badge>
-                        </td>
-                        <td style={{ textAlign: 'end' }}>
-                          <div
-                            className="row-actions"
-                            style={{
-                              display: 'inline-flex',
-                              justifyContent: 'flex-end',
-                              alignItems: 'center',
-                              gap: 8,
-                              flexWrap: 'wrap',
-                            }}
-                          >
-                            {!isAssigned ? (
-                              <button
-                                type="button"
-                                className="button secondary small"
-                                onClick={() => openAssignModal(sc)}
-                              >
-                                {copy.assignPointBtn}
-                              </button>
-                            ) : (
-                              <>
-                                <button
-                                  type="button"
-                                  className="button secondary small"
-                                  onClick={() => handleReturnScanner(sc, 'intact', 0)}
-                                >
-                                  {returnLabel}
-                                </button>
-                                <button
-                                  type="button"
-                                  className="button danger small"
-                                  title={t('cloud.returnDamaged')}
-                                  onClick={() => {
-                                    setDamageTarget(sc);
-                                    setRepairCostUsd('8');
-                                  }}
-                                >
-                                  {copy.returnDamagedShort}
-                                </button>
-                              </>
-                            )}
-                            <button
-                              type="button"
-                              className="button secondary small"
-                              onClick={() => setActScanner(sc)}
-                            >
-                              {copy.actBtnShort}
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+            <section className="data-panel">
+              <div className="table-scroll">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">{copy.colSerialNo}</th>
+                      <th scope="col">{copy.colPoint}</th>
+                      <th scope="col">{copy.colTariff}</th>
+                      <th scope="col" className="right number-value" style={{ textAlign: 'end' }}>
+                        {copy.colDepositAmount}
+                      </th>
+                      <th scope="col">{copy.colStatus}</th>
+                      <th scope="col" className="right" style={{ textAlign: 'end' }}>
+                        {copy.colActions}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredScanners.map((sc) => {
+                      const isAssigned = sc.deposit_mode === 'deposit_50' || sc.deposit_mode === 'anchor_zero';
+                      const isDamaged = sc.condition === 'damaged';
+                      return (
+                        <tr key={sc.id}>
+                          <td>
+                            <MonoPill>{sc.serial_no}</MonoPill>
+                          </td>
+                          <td>{resolveStoreName(sc.store_id, sc.store_name) || pt('warehouseAddress')}</td>
+                          <td>{tariffLabel(sc.deposit_mode)}</td>
+                          <td className="number-value">
+                            <span dir="ltr">{formatUsd(sc.deposit_usd)}</span>
+                          </td>
+                          <td>
+                            <Badge tone={isDamaged ? 'danger' : isAssigned ? 'emerald' : 'neutral'}>
+                              {isDamaged ? copy.statusDamaged : isAssigned ? copy.statusActive : copy.statusWarehouse}
+                            </Badge>
+                          </td>
+                          <td style={{ textAlign: 'end' }}>
+                            <div className="row-actions" style={{ display: 'inline-flex', justifyContent: 'flex-end', gap: 8 }}>
+                              {scannerActions(sc)}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </section>
           )}
-        </section>
+        </>
       )}
 
-      {/* TAB 3: WALLETS */}
-      {tab === 'wallets' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 24, minWidth: 0 }}>
-          <section className="data-panel finance-board" style={{ marginTop: 0 }}>
-            <div className="finance-board-head">
-              <div>
-                <h2>
-                  {copy.agentBoardTitle}
-                  {agent?.name ? ` · ${agent.name}` : ''}
-                </h2>
-              </div>
-              <button
-                type="button"
-                className="button primary"
-                onClick={() => openTopupModal(null)}
-                style={{ minHeight: 38 }}
-              >
-                {copy.topupLimitBtn}
-              </button>
-            </div>
-            <dl className="finance-board-metrics">
-              <div>
-                <dt>{copy.agentColLimit}</dt>
-                <dd className="finance-amount">
-                  <span className="finance-amount-value">{formatAfn(agentLimit, lang)}</span>
-                </dd>
-              </div>
-              <div>
-                <dt>{copy.agentColUsed}</dt>
-                <dd className="finance-amount">
-                  <span className="finance-amount-value">{formatAfn(agentUsed, lang)}</span>
-                </dd>
-              </div>
-              <div>
-                <dt>{copy.agentColAvail}</dt>
-                <dd className="finance-amount">
-                  <span className="finance-amount-value" style={{ color: 'var(--success-ink, #065F46)' }}>
-                    {formatAfn(agentRemaining, lang)}
-                  </span>
-                </dd>
-              </div>
-            </dl>
-          </section>
+      {/* TAB 3: WALLETS — agent limit strip, one store list */}
+      {tabContentKey === 'wallets' && (
+        <>
+          <StatStrip
+            label={`${copy.agentBoardTitle}${agent?.name ? ` · ${agent.name}` : ''}`}
+            items={[
+              { key: 'limit', label: copy.agentColLimit, value: formatAfn(agentLimit, lang) },
+              {
+                key: 'used',
+                label: copy.agentColUsed,
+                value: formatAfn(agentUsed, lang),
+                progress: agentLimit > 0 ? agentUsed / agentLimit : 0,
+                tone: agentLimit > 0 && agentUsed / agentLimit > 0.8 ? 'danger' : 'accent',
+              },
+              { key: 'avail', label: copy.agentColAvail, value: formatAfn(agentRemaining, lang), tone: 'success' },
+            ]}
+          />
+          {searchBox(walletSearch, setWalletSearch, copy.walletsSearchPh)}
 
-          <section className="data-panel">
-            <div className="data-toolbar">
-              <div className="toolbar-title">
-                <strong>{pt('walletsTitle')}</strong>
-                <span className="tabular">{formatLocalCount(filteredStores.length, lang)}</span>
+          {filteredStores.length === 0 ? (
+            <EmptyState compact title={t('common.empty')} subtitle={copy.emptyWalletsSub} />
+          ) : isPhone ? (
+            <DataCardList className="cloud-cards" label={pt('walletsTitle')}>
+              {filteredStores.map((s) => (
+                <DataCard
+                  key={s.id}
+                  title={pickLocalized(s, 'name', lang)}
+                  subtitle={getNahiaName(s.nahia, lang)}
+                  status={storeState(s)}
+                  amount={formatAfn(s.wallet_balance_afn, lang)}
+                  amountSub={pt('walletLabel')}
+                  facts={[
+                    {
+                      label: copy.colWelcomePack,
+                      value: (
+                        <span dir="ltr" style={{ unicodeBidi: 'isolate' }}>
+                          {formatLocalCount(s.free_receipts_remaining, lang)} / {formatLocalCount(500, lang)}
+                        </span>
+                      ),
+                    },
+                  ]}
+                  actions={
+                    <button type="button" className="button secondary small" onClick={() => openTopupModal(s)}>
+                      {copy.topupRowBtn}
+                    </button>
+                  }
+                />
+              ))}
+            </DataCardList>
+          ) : (
+            <section className="data-panel">
+              <div className="data-toolbar">
+                <div className="toolbar-title">
+                  <strong>{pt('walletsTitle')}</strong>
+                  <span className="tabular">{formatLocalCount(filteredStores.length, lang)}</span>
+                </div>
               </div>
-              <div className="toolbar-actions">
-                <label
-                  className="search-box"
-                  aria-label={t('common.search')}
-                  style={{ minWidth: 'min(100%, 280px)', minHeight: 38 }}
-                >
-                  <SearchIcon />
-                  <input
-                    type="search"
-                    value={walletSearch}
-                    onChange={(e) => setWalletSearch(e.target.value)}
-                    placeholder={copy.walletsSearchPh}
-                    style={{ width: '100%', minWidth: 0 }}
-                  />
-                </label>
-              </div>
-            </div>
-
-            {filteredStores.length === 0 ? (
-              <EmptyState compact title={t('common.empty')} subtitle={copy.emptyWalletsSub} />
-            ) : (
               <div className="table-scroll">
                 <table className="data-table">
                   <thead>
@@ -1873,23 +1873,14 @@ export function CloudOperatorView({
                   </thead>
                   <tbody>
                     {filteredStores.map((s) => {
-                      const inGrace = Boolean(s.grace_until || Number(s.wallet_balance_afn) <= 0);
-                      const isOffline = !inGrace && s.online_status === 'offline';
-                      const statusText = inGrace
-                        ? t('cloud.grace72h')
-                        : isOffline
-                        ? copy.offlineLabel
-                        : copy.onlineLabel;
-                      const statusTone = inGrace ? 'saffron' : isOffline ? 'neutral' : 'emerald';
+                      const state = storeState(s);
                       return (
                         <tr key={s.id}>
                           <td>
                             <strong>{pickLocalized(s, 'name', lang)}</strong>
                             <span className="cell-secondary">{getNahiaName(s.nahia, lang)}</span>
                           </td>
-                          <td className="number-value">
-                            {formatAfn(s.wallet_balance_afn, lang)}
-                          </td>
+                          <td className="number-value">{formatAfn(s.wallet_balance_afn, lang)}</td>
                           <td>
                             <Badge tone={s.free_receipts_remaining > 0 ? 'sky' : 'neutral'}>
                               <span dir="ltr" style={{ unicodeBidi: 'isolate' }}>
@@ -1898,18 +1889,11 @@ export function CloudOperatorView({
                             </Badge>
                           </td>
                           <td>
-                            <Badge tone={statusTone}>{statusText}</Badge>
+                            <Badge tone={state.tone}>{state.label}</Badge>
                           </td>
                           <td style={{ textAlign: 'end' }}>
-                            <div
-                              className="row-actions"
-                              style={{ display: 'inline-flex', justifyContent: 'flex-end', gap: 8 }}
-                            >
-                              <button
-                                type="button"
-                                className="button secondary small"
-                                onClick={() => openTopupModal(s)}
-                              >
+                            <div className="row-actions" style={{ display: 'inline-flex', justifyContent: 'flex-end', gap: 8 }}>
+                              <button type="button" className="button secondary small" onClick={() => openTopupModal(s)}>
                                 {copy.topupRowBtn}
                               </button>
                             </div>
@@ -1920,321 +1904,324 @@ export function CloudOperatorView({
                   </tbody>
                 </table>
               </div>
-            )}
-          </section>
-        </div>
+            </section>
+          )}
+        </>
       )}
 
-      {/* TAB 4: AUDIT */}
-      {tab === 'audit' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 24, minWidth: 0 }}>
-          <section className="data-panel">
-            <div className="data-toolbar">
-              <div className="toolbar-title" style={{ flexWrap: 'wrap', gap: 8 }}>
-                <strong>{pt('hashAuditTitle')}</strong>
-                <span className="tabular">{formatLocalCount(recentReceipts.length, lang)}</span>
-                {resolveStoreName(activeStoreId) && (
-                  <Badge tone="neutral">{resolveStoreName(activeStoreId)}</Badge>
-                )}
-              </div>
-              <div className="toolbar-actions">
-                <button
-                  type="button"
-                  className="button primary small"
-                  onClick={handleVerifyHashChain}
-                  style={{ minHeight: 38 }}
-                >
-                  {copy.verifyShaBtn}
-                </button>
-              </div>
-            </div>
+      {/* TAB 4: AUDIT — chain status strip, receipts | cancelled scans */}
+      {tabContentKey === 'audit' && (
+        <>
+          {hashAudit && (
+            <StatStrip
+              label={pt('hashAuditTitle')}
+              items={[
+                {
+                  key: 'chain',
+                  label: copy.colPrevNextHash,
+                  value: hashAudit.valid ? copy.hashOkShort : copy.hashFailShort,
+                  sub: hashAudit.valid ? undefined : `№${hashAudit.broken_seq}`,
+                  tone: hashAudit.valid ? 'success' : 'danger',
+                  ring: Number(hashAudit.total_receipts) > 0 ? Number(hashAudit.verified_count || 0) / Number(hashAudit.total_receipts) : 1,
+                },
+                {
+                  key: 'verified',
+                  label: copy.colReceipts,
+                  value: (
+                    <span dir="ltr" style={{ unicodeBidi: 'isolate' }}>
+                      {formatLocalCount(hashAudit.verified_count, lang)} / {formatLocalCount(hashAudit.total_receipts, lang)}
+                    </span>
+                  ),
+                },
+                {
+                  key: 'head',
+                  label: copy.headHashLabel,
+                  value: <span dir="ltr" className="cloud-mono">{String(hashAudit.head_hash || '').slice(0, 8)}…</span>,
+                },
+              ]}
+            />
+          )}
 
-            {hashAudit && (
-              <div
-                className={`notice ${hashAudit.valid ? 'success' : 'error'}`}
-                style={{ margin: '16px 20px 4px', display: 'grid', gap: 6 }}
-              >
-                <div style={{ fontWeight: 600 }}>
-                  {hashAudit.valid ? (
-                    <>
-                      {copy.hashVerifiedOk}:{' '}
-                      <span dir="ltr" style={{ unicodeBidi: 'isolate' }}>
-                        {formatLocalCount(hashAudit.verified_count, lang)} /{' '}
-                        {formatLocalCount(hashAudit.total_receipts, lang)}
-                      </span>
-                    </>
-                  ) : (
-                    `${copy.hashVerifiedFail}${hashAudit.broken_seq}`
-                  )}
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 12 }}>
-                  <span>{copy.headHashLabel}:</span>
-                  <MonoPill style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>
-                    {hashAudit.head_hash}
-                  </MonoPill>
-                </div>
-              </div>
-            )}
+          <Segmented
+            ariaLabel={pt('hashAuditTitle')}
+            value={auditView}
+            onChange={setAuditView}
+            options={[
+              { value: 'receipts', label: copy.auditViewReceipts },
+              { value: 'voids', label: copy.auditViewVoids },
+            ]}
+          />
 
-            {recentReceipts.length === 0 ? (
-              <EmptyState compact title={t('common.empty')} subtitle={copy.emptyReceiptsSub} />
-            ) : (
-              <div className="table-scroll">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">{pt('colReceiptNo')}</th>
-                      <th scope="col">{pt('colChannel')}</th>
-                      <th scope="col" className="right number-value" style={{ textAlign: 'end' }}>
-                        {pt('colSum')}
-                      </th>
-                      <th scope="col">{copy.colPrevNextHash}</th>
-                      <th scope="col" className="right" style={{ textAlign: 'end' }}>
-                        {pt('colDateKabul')}
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {recentReceipts.map((r) => (
-                      <tr key={r.id}>
-                        <td>
-                          <MonoPill>{r.receipt_no}</MonoPill>
-                        </td>
-                        <td>
-                          <Badge tone="neutral">{copy.channels[r.sale_channel] || r.sale_channel}</Badge>
-                        </td>
-                        <td className="number-value">{formatAfn(r.total_afn, lang)}</td>
-                        <td>
-                          <div
-                            dir="ltr"
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: 6,
-                              flexWrap: 'wrap',
-                              direction: 'ltr',
-                            }}
-                          >
-                            <MonoPill muted>{String(r.prev_hash || '').slice(0, 8)}…</MonoPill>
-                            <span style={{ color: 'var(--muted, #666C7A)', fontSize: 12 }} aria-hidden="true">
-                              →
+          {auditView === 'receipts' ? (
+            <>
+              <button type="button" className="button primary cloud-verify" onClick={handleVerifyHashChain}>
+                {copy.verifyShaBtn}
+              </button>
+              {recentReceipts.length === 0 ? (
+                <EmptyState compact title={t('common.empty')} subtitle={copy.emptyReceiptsSub} />
+              ) : isPhone ? (
+                <DataCardList className="cloud-cards" label={pt('hashAuditTitle')}>
+                  {recentReceipts.map((r) => (
+                    <DataCard
+                      key={r.id}
+                      title={<span dir="ltr" className="cloud-mono">{r.receipt_no}</span>}
+                      subtitle={formatDualDate(r.created_at, lang)}
+                      status={{ label: copy.channels[r.sale_channel] || r.sale_channel, tone: 'neutral' }}
+                      amount={formatAfn(r.total_afn, lang)}
+                      facts={[
+                        {
+                          label: copy.colPrevNextHash,
+                          value: (
+                            <span dir="ltr" className="cloud-mono cloud-hash">
+                              {String(r.prev_hash || '').slice(0, 6)}… → {String(r.receipt_hash || '').slice(0, 8)}…
                             </span>
-                            <MonoPill>{String(r.receipt_hash || '').slice(0, 12)}…</MonoPill>
-                          </div>
-                        </td>
-                        <td className="number-value" style={{ fontWeight: 400, color: 'var(--muted, #666C7A)' }}>
-                          {formatDualDate(r.created_at, lang)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
+                          ),
+                        },
+                      ]}
+                    />
+                  ))}
+                </DataCardList>
+              ) : (
+                <section className="data-panel">
+                  <div className="table-scroll">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th scope="col">{pt('colReceiptNo')}</th>
+                          <th scope="col">{pt('colChannel')}</th>
+                          <th scope="col" className="right number-value" style={{ textAlign: 'end' }}>
+                            {pt('colSum')}
+                          </th>
+                          <th scope="col">{copy.colPrevNextHash}</th>
+                          <th scope="col" className="right" style={{ textAlign: 'end' }}>
+                            {pt('colDateKabul')}
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {recentReceipts.map((r) => (
+                          <tr key={r.id}>
+                            <td>
+                              <MonoPill>{r.receipt_no}</MonoPill>
+                            </td>
+                            <td>
+                              <Badge tone="neutral">{copy.channels[r.sale_channel] || r.sale_channel}</Badge>
+                            </td>
+                            <td className="number-value">{formatAfn(r.total_afn, lang)}</td>
+                            <td>
+                              <div dir="ltr" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', direction: 'ltr' }}>
+                                <MonoPill muted>{String(r.prev_hash || '').slice(0, 8)}…</MonoPill>
+                                <span style={{ color: 'var(--muted, #666C7A)', fontSize: 12 }} aria-hidden="true">→</span>
+                                <MonoPill>{String(r.receipt_hash || '').slice(0, 12)}…</MonoPill>
+                              </div>
+                            </td>
+                            <td className="number-value" style={{ fontWeight: 400, color: 'var(--muted, #666C7A)' }}>
+                              {formatDualDate(r.created_at, lang)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              )}
+            </>
+          ) : (
+            <>
+              {searchBox(voidSearch, setVoidSearch, copy.voidsSearchPh)}
+              {filteredVoids.length === 0 ? (
+                <EmptyState compact title={t('common.empty')} subtitle={copy.emptyVoidsSub} />
+              ) : isPhone ? (
+                <DataCardList className="cloud-cards" label={pt('antiFraudTitle')}>
+                  {filteredVoids.map((v) => (
+                    <DataCard
+                      key={v.id}
+                      title={v.product_name}
+                      subtitle={resolveStoreName(v.store_id, v.store_name) || `#${v.store_id}`}
+                      status={{
+                        label: copy.voidReasons[v.reason] || v.reason,
+                        tone: v.reason === 'afda_expired_blocked' ? 'danger' : 'saffron',
+                      }}
+                      amount={formatAfn(v.price_afn, lang)}
+                      facts={[
+                        { label: pt('colTime'), value: formatDualDate(v.created_at, lang) },
+                        v.barcode ? { label: copy.colBarcode, value: <span dir="ltr" className="cloud-mono">{v.barcode}</span> } : null,
+                      ].filter(Boolean)}
+                    />
+                  ))}
+                </DataCardList>
+              ) : (
+                <section className="data-panel">
+                  <div className="table-scroll">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th scope="col">{pt('colStore')}</th>
+                          <th scope="col">{pt('colItem')}</th>
+                          <th scope="col" className="right number-value" style={{ textAlign: 'end' }}>
+                            {pt('colSum')}
+                          </th>
+                          <th scope="col">{pt('colReason')}</th>
+                          <th scope="col" className="right" style={{ textAlign: 'end' }}>
+                            {pt('colTime')}
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredVoids.map((v) => (
+                          <tr key={v.id}>
+                            <td>{resolveStoreName(v.store_id, v.store_name) || `#${v.store_id}`}</td>
+                            <td>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                <span>{v.product_name}</span>
+                                {v.barcode && <MonoPill muted>{v.barcode}</MonoPill>}
+                              </div>
+                            </td>
+                            <td className="number-value">{formatAfn(v.price_afn, lang)}</td>
+                            <td>
+                              <Badge tone={v.reason === 'afda_expired_blocked' ? 'danger' : 'saffron'}>
+                                {copy.voidReasons[v.reason] || v.reason}
+                              </Badge>
+                            </td>
+                            <td className="number-value" style={{ fontWeight: 400, color: 'var(--muted, #666C7A)' }}>
+                              {formatDualDate(v.created_at, lang)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              )}
+            </>
+          )}
+        </>
+      )}
 
-          <section className="data-panel">
-            <div className="data-toolbar">
-              <div className="toolbar-title">
-                <strong>{pt('antiFraudTitle')}</strong>
-                <span className="tabular">{formatLocalCount(filteredVoids.length, lang)}</span>
-              </div>
-              <div className="toolbar-actions">
-                <label
-                  className="search-box"
-                  aria-label={t('common.search')}
-                  style={{ minWidth: 'min(100%, 280px)', minHeight: 38 }}
-                >
-                  <SearchIcon />
-                  <input
-                    type="search"
-                    value={voidSearch}
-                    onChange={(e) => setVoidSearch(e.target.value)}
-                    placeholder={copy.voidsSearchPh}
-                    style={{ width: '100%', minWidth: 0 }}
+      {/* TAB 5: TAXES — centered quarter switch, totals strip, per-store cards */}
+      {tabContentKey === 'tax' && taxReport && (
+        <>
+          <div className="cloud-period">
+            <Segmented
+              ariaLabel={copy.quarterLabel}
+              value={quarter}
+              onChange={setQuarter}
+              options={quarterOptions.map((o) => ({ value: o.value, label: <bdi dir="ltr">{o.label}</bdi> }))}
+            />
+          </div>
+          <StatStrip
+            label={copy.taxBoardTitle}
+            items={[
+              { key: 'taxable', label: copy.taxColTaxable, value: formatAfn(taxTotals.taxableAfn, lang) },
+              { key: 'cit', label: copy.taxColExempt, value: formatAfn(taxTotals.citSavingsAfn, lang), tone: 'success' },
+              {
+                key: 'brt',
+                label: copy.taxColBrtDue,
+                value: formatAfn(taxTotals.brtDueAfn, lang),
+                tone: 'accent',
+                progress: taxTotals.taxableAfn + taxTotals.exemptRevenueAfn > 0 ? taxTotals.taxableAfn / (taxTotals.taxableAfn + taxTotals.exemptRevenueAfn) : 0,
+              },
+            ]}
+          />
+
+          <PageHeader title={copy.taxBreakdownTitle} meta={formatLocalCount(taxRows.length, lang)} />
+          {isPhone ? (
+            <DataCardList className="cloud-cards" label={copy.taxBreakdownTitle}>
+              {taxRows.map((row) => {
+                const st = row.store || {};
+                const hasData = Number(row.receipt_count || 0) > 0 || Number(row.gross_revenue_afn || 0) > 0;
+                const tierLabel = copy.brtTiers[row.brt_tier] || `${row.brt_rate_pct}% BRT`;
+                return (
+                  <DataCard
+                    key={st.id || row.quarter}
+                    title={pickLocalized(st, 'name', lang) || st.name}
+                    subtitle={<span dir="ltr" className="cloud-mono">{st.tin || 'AFG-KBL'}</span>}
+                    status={{ label: tierLabel, tone: Number(row.brt_rate_pct) === 0 ? 'emerald' : 'sky' }}
+                    amount={formatAfn(row.total_tax_due_afn, lang)}
+                    amountSub={copy.colTotalArd}
+                    facts={[
+                      { label: copy.colGrossRev, value: formatAfn(row.gross_revenue_afn, lang) },
+                      { label: copy.colBrtTax, value: formatAfn(row.brt_tax_afn, lang) },
+                    ]}
+                    actions={
+                      hasData ? (
+                        <button type="button" className="button secondary small" onClick={() => handleDownloadXlsx(st.id)}>
+                          <SpreadsheetIcon compact />
+                          <span>{copy.downloadExcelBtn}</span>
+                        </button>
+                      ) : null
+                    }
                   />
-                </label>
-              </div>
-            </div>
-
-            {filteredVoids.length === 0 ? (
-              <EmptyState compact title={t('common.empty')} subtitle={copy.emptyVoidsSub} />
-            ) : (
+                );
+              })}
+            </DataCardList>
+          ) : (
+            <section className="data-panel">
               <div className="table-scroll">
                 <table className="data-table">
                   <thead>
                     <tr>
                       <th scope="col">{pt('colStore')}</th>
-                      <th scope="col">{pt('colItem')}</th>
+                      <th scope="col">{copy.colBrtRate}</th>
                       <th scope="col" className="right number-value" style={{ textAlign: 'end' }}>
-                        {pt('colSum')}
+                        {copy.colGrossRev}
                       </th>
-                      <th scope="col">{pt('colReason')}</th>
+                      <th scope="col" className="right number-value" style={{ textAlign: 'end' }}>
+                        {copy.colBrtTax}
+                      </th>
+                      <th scope="col" className="right number-value" style={{ textAlign: 'end' }}>
+                        {copy.colTotalArd}
+                      </th>
                       <th scope="col" className="right" style={{ textAlign: 'end' }}>
-                        {pt('colTime')}
+                        {copy.colActions}
                       </th>
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredVoids.map((v) => (
-                      <tr key={v.id}>
-                        <td>{resolveStoreName(v.store_id, v.store_name) || `#${v.store_id}`}</td>
-                        <td>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                            <span>{v.product_name}</span>
-                            {v.barcode && <MonoPill muted>{v.barcode}</MonoPill>}
-                          </div>
-                        </td>
-                        <td className="number-value">{formatAfn(v.price_afn, lang)}</td>
-                        <td>
-                          <Badge tone={v.reason === 'afda_expired_blocked' ? 'danger' : 'saffron'}>
-                            {copy.voidReasons[v.reason] || v.reason}
-                          </Badge>
-                        </td>
-                        <td className="number-value" style={{ fontWeight: 400, color: 'var(--muted, #666C7A)' }}>
-                          {formatDualDate(v.created_at, lang)}
-                        </td>
-                      </tr>
-                    ))}
+                    {taxRows.map((row) => {
+                      const st = row.store || {};
+                      const hasData = Number(row.receipt_count || 0) > 0 || Number(row.gross_revenue_afn || 0) > 0;
+                      const tierLabel = copy.brtTiers[row.brt_tier] || `${row.brt_rate_pct}% BRT`;
+                      return (
+                        <tr key={st.id || row.quarter}>
+                          <td>
+                            <div style={{ display: 'grid', gap: 4, justifyItems: 'start' }}>
+                              <strong>{pickLocalized(st, 'name', lang) || st.name}</strong>
+                              <MonoPill muted>{st.tin || 'AFG-KBL'}</MonoPill>
+                            </div>
+                          </td>
+                          <td>
+                            <Badge tone={Number(row.brt_rate_pct) === 0 ? 'emerald' : 'sky'}>{tierLabel}</Badge>
+                          </td>
+                          <td className="number-value">{formatAfn(row.gross_revenue_afn, lang)}</td>
+                          <td className="number-value">{formatAfn(row.brt_tax_afn, lang)}</td>
+                          <td className="number-value">
+                            <strong>{formatAfn(row.total_tax_due_afn, lang)}</strong>
+                          </td>
+                          <td style={{ textAlign: 'end' }}>
+                            {hasData && (
+                              <div className="row-actions" style={{ display: 'inline-flex', justifyContent: 'flex-end', gap: 8 }}>
+                                <button
+                                  type="button"
+                                  className="button secondary small"
+                                  onClick={() => handleDownloadXlsx(st.id)}
+                                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                                >
+                                  <SpreadsheetIcon compact />
+                                  <span>{copy.xlsxShortBtn}</span>
+                                </button>
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
-            )}
-          </section>
-        </div>
-      )}
-
-      {/* TAB 5: TAXES */}
-      {tab === 'tax' && taxReport && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 24, minWidth: 0 }}>
-          <section className="data-panel finance-board" style={{ marginTop: 0 }}>
-            <div className="finance-board-head">
-              <div>
-                <h2>{copy.taxBoardTitle}</h2>
-              </div>
-              <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-                <DropdownSelect
-                  ariaLabel={copy.quarterLabel}
-                  align="end"
-                  size="md"
-                  value={quarter}
-                  onChange={(e) => setQuarter(String(pickSelectValue(e)))}
-                  options={quarterOptions}
-                />
-                <button
-                  type="button"
-                  className="button primary"
-                  onClick={() => handleDownloadXlsx()}
-                  style={{ minHeight: 38, display: 'inline-flex', alignItems: 'center', gap: 8 }}
-                >
-                  <SpreadsheetIcon compact />
-                  <span>{t('cloud.exportXlsx')}</span>
-                </button>
-              </div>
-            </div>
-            <dl className="finance-board-metrics">
-              <div>
-                <dt>{copy.taxColTaxable}</dt>
-                <dd className="finance-amount">
-                  <span className="finance-amount-value">{formatAfn(taxTotals.taxableAfn, lang)}</span>
-                </dd>
-              </div>
-              <div>
-                <dt>{copy.taxColExempt}</dt>
-                <dd className="finance-amount">
-                  <span className="finance-amount-value">
-                    {formatAfn(taxTotals.citSavingsAfn, lang)}
-                  </span>
-                </dd>
-              </div>
-              <div>
-                <dt>{copy.taxColBrtDue}</dt>
-                <dd className="finance-amount">
-                  <span className="finance-amount-value" style={{ color: 'var(--ink, #111318)' }}>
-                    {formatAfn(taxTotals.brtDueAfn, lang)}
-                  </span>
-                </dd>
-              </div>
-            </dl>
-          </section>
-
-          <section className="data-panel">
-            <div className="data-toolbar">
-              <div className="toolbar-title">
-                <strong>{copy.taxBreakdownTitle}</strong>
-                <span className="tabular">{formatLocalCount(taxRows.length, lang)}</span>
-              </div>
-              <div className="toolbar-actions">
-                <MonoPill muted>{quarter}</MonoPill>
-              </div>
-            </div>
-
-            <div className="table-scroll">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th scope="col">{pt('colStore')}</th>
-                    <th scope="col">{copy.colBrtRate}</th>
-                    <th scope="col" className="right number-value" style={{ textAlign: 'end' }}>
-                      {copy.colGrossRev}
-                    </th>
-                    <th scope="col" className="right number-value" style={{ textAlign: 'end' }}>
-                      {copy.colBrtTax}
-                    </th>
-                    <th scope="col" className="right number-value" style={{ textAlign: 'end' }}>
-                      {copy.colTotalArd}
-                    </th>
-                    <th scope="col" className="right" style={{ textAlign: 'end' }}>
-                      {copy.colActions}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {taxRows.map((row) => {
-                    const st = row.store || {};
-                    const tierLabel = copy.brtTiers[row.brt_tier] || `${row.brt_rate_pct}% BRT`;
-                    return (
-                      <tr key={st.id || row.quarter}>
-                        <td>
-                          <div style={{ display: 'grid', gap: 4, justifyItems: 'start' }}>
-                            <strong>{pickLocalized(st, 'name', lang) || st.name}</strong>
-                            <MonoPill muted>{st.tin || 'AFG-KBL'}</MonoPill>
-                          </div>
-                        </td>
-                        <td>
-                          <Badge tone={Number(row.brt_rate_pct) === 0 ? 'emerald' : 'sky'}>
-                            {tierLabel}
-                          </Badge>
-                        </td>
-                        <td className="number-value">{formatAfn(row.gross_revenue_afn, lang)}</td>
-                        <td className="number-value">{formatAfn(row.brt_tax_afn, lang)}</td>
-                        <td className="number-value">
-                          <strong>{formatAfn(row.total_tax_due_afn, lang)}</strong>
-                        </td>
-                        <td style={{ textAlign: 'end' }}>
-                          <div
-                            className="row-actions"
-                            style={{ display: 'inline-flex', justifyContent: 'flex-end', gap: 8 }}
-                          >
-                            <button
-                              type="button"
-                              className="button secondary small"
-                              onClick={() => handleDownloadXlsx(st.id)}
-                              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-                            >
-                              <SpreadsheetIcon compact />
-                              <span>{copy.xlsxShortBtn}</span>
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </section>
-        </div>
+            </section>
+          )}
+        </>
       )}
 
       {/* ASSIGN SCANNER MODAL */}
@@ -2410,17 +2397,7 @@ export function CloudOperatorView({
       >
         {actScanner && (
           <div style={{ display: 'grid', gap: 16 }}>
-            <div
-              style={{
-                padding: 18,
-                border: '1px solid var(--line, #E4E7EC)',
-                borderRadius: 12,
-                display: 'grid',
-                gap: 12,
-                fontSize: 13,
-                background: '#FFFFFF',
-              }}
-            >
+            <div style={{ display: 'grid', gap: 12, fontSize: 14 }}>
               <div
                 style={{
                   display: 'flex',
@@ -2458,16 +2435,7 @@ export function CloudOperatorView({
                 </div>
               </div>
 
-              <div
-                dir="rtl"
-                style={{
-                  background: 'var(--surface-subtle, #F3F4F7)',
-                  border: '1px solid var(--line, #E4E7EC)',
-                  padding: 12,
-                  borderRadius: 8,
-                  lineHeight: 1.6,
-                }}
-              >
+              <div dir="rtl" style={{ lineHeight: 1.6, paddingBlock: 4 }}>
                 مالک فروشگاه متعهد می‌شود اسکنر XB-8505 را سالم نگه دارد. در صورت بازگشت سالم اسکنر، ۱۰۰٪ ضمانت ($20 / ۱٬۳۲۵ ؋) مسترد می‌گردد.
               </div>
               <div style={{ fontSize: 12.5, color: 'var(--muted, #666C7A)', lineHeight: 1.55 }}>

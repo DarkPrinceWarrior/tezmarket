@@ -1,7 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { apiFetch, pickLocalized, setAuthToken } from './api.js';
+import { apiFetch, formatAfn, getAuthToken, pickLocalized, setAuthToken } from './api.js';
 import { DropdownSelect, dismissDetailsPopup } from './components/SharedUI.jsx';
+import {
+  BottomNav,
+  BrandMark,
+  MobileTopBar,
+  NavIcon,
+  Notice,
+  NotificationsPage,
+  ProfilePage,
+  SectionStrip,
+} from './components/MobileShell.jsx';
 import { LANGUAGES, createT } from './i18n.js';
+import { ROLE_HOME, allowedWorkspaces, createShellT } from './shellLocale.js';
 import { ExpressWorkspace } from './views/ExpressWorkspace.jsx';
 import {
   CloudWorkspace,
@@ -117,89 +128,43 @@ function readJsonPref(key, fallback) {
   }
 }
 
-function SidebarNavIcon({ id }) {
-  const svgProps = {
-    width: 18,
-    height: 18,
-    viewBox: '0 0 24 24',
-    fill: 'none',
-    stroke: 'currentColor',
-    strokeWidth: 1.8,
-    strokeLinecap: 'round',
-    strokeLinejoin: 'round',
-    'aria-hidden': true,
-  };
+const MOBILE_QUERY = '(max-width: 960px)';
+const NOTIFY_ROLES = ['cashier', 'pharmacist', 'operator', 'owner', 'courier', 'customer'];
+const NOTIFY_STATUSES = {
+  cashier: ['new'],
+  pharmacist: ['new'],
+  operator: ['new'],
+  owner: ['new'],
+  courier: ['ready_for_courier', 'en_route', 'at_gate'],
+  customer: ['new', 'ready_for_courier', 'en_route', 'at_gate'],
+};
+const ORDER_STATUS_META = {
+  new: { key: 'orderNew', tone: 'warning' },
+  ready_for_courier: { key: 'orderReady', tone: 'info' },
+  en_route: { key: 'orderEnRoute', tone: 'info' },
+  at_gate: { key: 'orderAtGate', tone: 'success' },
+};
+const POS_TAB_DEFS = [
+  { tab: 'register', label: 'tabRegister' },
+  { tab: 'express_pick', label: 'tabPick' },
+  { tab: 'pharmacy', label: 'tabPharmacy' },
+  { tab: 'nasiya', label: 'tabNasiya' },
+  { tab: 'transfers', label: 'tabTransfers' },
+];
 
-  if (id === 'express') {
-    return (
-      <svg {...svgProps}>
-        <path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z" />
-        <path d="M3 6h18" />
-        <path d="M16 10a4 4 0 0 1-8 0" />
-      </svg>
-    );
-  }
-  if (id === 'pos:register') {
-    return (
-      <svg {...svgProps}>
-        <path d="M3 7V5a2 2 0 0 1 2-2h2" />
-        <path d="M17 3h2a2 2 0 0 1 2 2v2" />
-        <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
-        <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
-        <path d="M8 7v10M12 7v10M16 7v10" />
-      </svg>
-    );
-  }
-  if (id === 'pos:express_pick') {
-    return (
-      <svg {...svgProps}>
-        <path d="m16.5 9.4-9-5.19" />
-        <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" />
-        <polyline points="3.29 7 12 12 20.71 7" />
-        <line x1="12" y1="22" x2="12" y2="12" />
-      </svg>
-    );
-  }
-  if (id === 'pos:pharmacy') {
-    return (
-      <svg {...svgProps}>
-        <rect x="3" y="5" width="18" height="14" rx="3" />
-        <path d="M12 9v6M9 12h6" />
-      </svg>
-    );
-  }
-  if (id === 'pos:nasiya') {
-    return (
-      <svg {...svgProps}>
-        <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
-        <path d="M9 7h6M9 11h4" />
-      </svg>
-    );
-  }
-  if (id === 'pos:transfers') {
-    return (
-      <svg {...svgProps}>
-        <path d="M8 3 4 7l4 4" />
-        <path d="M4 7h16" />
-        <path d="m16 21 4-4-4-4" />
-        <path d="M20 17H4" />
-      </svg>
-    );
-  }
-  if (id === 'courier') {
-    return (
-      <svg {...svgProps}>
-        <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" />
-        <circle cx="12" cy="10" r="3" />
-      </svg>
-    );
-  }
-  return (
-    <svg {...svgProps}>
-      <path d="M3 3v18h18" />
-      <path d="m19 9-5 5-4-4-3 3" />
-    </svg>
+function useMediaQuery(query) {
+  const [matches, setMatches] = useState(() =>
+    typeof window !== 'undefined' && window.matchMedia ? window.matchMedia(query).matches : false
   );
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return undefined;
+    const mq = window.matchMedia(query);
+    const onChange = (e) => setMatches(e.matches);
+    setMatches(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, [query]);
+  return matches;
 }
 
 export default function App() {
@@ -232,7 +197,10 @@ export default function App() {
     return parsed && typeof parsed === 'object' ? parsed : {};
   });
 
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [screen, setScreen] = useState(null);
+  const [authReady, setAuthReady] = useState(() => !getAuthToken());
+  const [notifOrders, setNotifOrders] = useState([]);
+  const [expressProfileSignal, setExpressProfileSignal] = useState(0);
   const [activeStoreId, setActiveStoreId] = useState(1);
   const [bootstrapData, setBootstrapData] = useState(null);
   const [demoUsers, setDemoUsers] = useState([]);
@@ -241,9 +209,8 @@ export default function App() {
   const [subCrumb, setSubCrumb] = useState(null);
   const [liteMode, setLiteMode] = useState(false);
   const [expressUssdSignal, setExpressUssdSignal] = useState(0);
+  const isMobile = useMediaQuery(MOBILE_QUERY);
 
-  const closeButtonRef = useRef(null);
-  const menuButtonRef = useRef(null);
   const dragRef = useRef(null);
   const profilePopoverRef = useRef(null);
 
@@ -263,21 +230,6 @@ export default function App() {
   const t = useMemo(() => createT(lang), [lang]);
 
   useEffect(() => dismissDetailsPopup(profilePopoverRef.current), []);
-
-  useEffect(() => {
-    if (!drawerOpen) return undefined;
-    closeButtonRef.current?.focus({ preventScroll: true });
-    if (typeof document === 'undefined' || !document.addEventListener) return undefined;
-    const onDocKeyDown = (event) => {
-      if (event.key === 'Escape' && !event.defaultPrevented) {
-        event.preventDefault();
-        setDrawerOpen(false);
-        menuButtonRef.current?.focus({ preventScroll: true });
-      }
-    };
-    document.addEventListener('keydown', onDocKeyDown);
-    return () => document.removeEventListener('keydown', onDocKeyDown);
-  }, [drawerOpen]);
 
   const setLang = useCallback((nextLang) => {
     const valid = LANGUAGES.some((l) => l.code === nextLang) ? nextLang : 'ru';
@@ -317,10 +269,6 @@ export default function App() {
     });
   }, []);
 
-  const closeDrawer = useCallback(() => {
-    setDrawerOpen(false);
-  }, []);
-
   const onSwitchWorkspace = useCallback(
     (nextWs) => {
       if (typeof nextWs === 'string' && nextWs.startsWith('pos:')) {
@@ -331,14 +279,12 @@ export default function App() {
         setWorkspaceState('pos');
         writePref(PREF_WS_KEY, 'pos');
         setSubCrumb(null);
-        setDrawerOpen(false);
         return;
       }
       if (VALID_WORKSPACES.includes(nextWs)) {
         setWorkspaceState(nextWs);
         writePref(PREF_WS_KEY, nextWs);
         setSubCrumb(null);
-        setDrawerOpen(false);
       }
     },
     [setPosTab]
@@ -397,11 +343,17 @@ export default function App() {
       } catch {
         // unauthenticated guest mode is allowed
       }
+      if (!cancelled) setAuthReady(true);
     })();
     return () => {
       cancelled = true;
     };
   }, [setPosTab]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setAuthReady(true), 6000);
+    return () => clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     onRefreshBootstrap(activeStoreId);
@@ -448,7 +400,7 @@ export default function App() {
   const handlePersonaChange = async (email) => {
     closeProfilePopover();
     setSubCrumb(null);
-    setDrawerOpen(false);
+    dismissScreen();
     if (!email) {
       await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
       setAuthToken('');
@@ -574,40 +526,203 @@ export default function App() {
         .join('')
         .toUpperCase() || 'Т';
 
-  function handleSidebarKeyDown(event) {
-    if (event.key === 'Escape' && drawerOpen) {
-      event.preventDefault();
-      closeDrawer();
-      menuButtonRef.current?.focus({ preventScroll: true });
-      return;
-    }
-    if (drawerOpen && event.key === 'Tab') {
-      const buttons = [...event.currentTarget.querySelectorAll('button:not(:disabled)')].filter(
-        (btn) => btn.offsetParent !== null
-      );
-      const first = buttons[0];
-      const last = buttons[buttons.length - 1];
-      if (first && last) {
-        if (event.shiftKey && document.activeElement === first) {
-          event.preventDefault();
-          last.focus();
-        } else if (!event.shiftKey && document.activeElement === last) {
-          event.preventDefault();
-          first.focus();
-        }
-      }
-    }
-  }
+  const allowed = useMemo(() => allowedWorkspaces(userRoleCode), [userRoleCode]);
+  const ts = useMemo(() => createShellT(lang), [lang]);
+  const canNotify = NOTIFY_ROLES.includes(userRoleCode);
+  const resolveUserName = useCallback((u) => resolvePersonaName(u, lang), [lang]);
 
-  function handleDragMove(event) {
-    if (!dragRef.current || dragRef.current.changed) return;
-    const rtlFactor = dir === 'rtl' ? -1 : 1;
-    const delta = (event.clientX - dragRef.current.x) * rtlFactor;
-    if ((sidebarCollapsed && delta > 32) || (!sidebarCollapsed && delta < -32)) {
-      dragRef.current.changed = true;
-      toggleSidebarCollapsed();
+  // ---- overlay screens (profile / more / notifications) with system-back support
+  const openScreen = useCallback((name) => {
+    try {
+      if (window.history.state?.tmScreen) window.history.replaceState({ tmScreen: name }, '');
+      else window.history.pushState({ tmScreen: name }, '');
+    } catch {
+      // history unavailable
     }
-  }
+    setScreen(name);
+  }, []);
+
+  const dismissScreen = useCallback(() => {
+    setScreen(null);
+    try {
+      if (window.history.state?.tmScreen) window.history.back();
+    } catch {
+      // history unavailable
+    }
+  }, []);
+
+  useEffect(() => {
+    const onPop = (event) => setScreen(event.state?.tmScreen || null);
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  // ---- role gate: a role never lands on a workspace it cannot open
+  useEffect(() => {
+    if (!authReady) return;
+    if (!allowed.includes(workspace)) {
+      onSwitchWorkspace(ROLE_HOME[userRoleCode] || 'express');
+    }
+  }, [authReady, allowed, workspace, userRoleCode, onSwitchWorkspace]);
+
+  // ---- notifications are derived from live express orders, never invented
+  useEffect(() => {
+    if (!canNotify) {
+      setNotifOrders([]);
+      return undefined;
+    }
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const res = await apiFetch(`/api/express/orders?store_id=${encodeURIComponent(activeStoreId)}`);
+        if (!cancelled) setNotifOrders(Array.isArray(res?.orders) ? res.orders : []);
+      } catch {
+        // keep the previous list
+      }
+    };
+    load();
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') load();
+    }, 30000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') load();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [canNotify, activeStoreId, currentUser?.id]);
+
+  const notifications = useMemo(() => {
+    const statuses = NOTIFY_STATUSES[userRoleCode];
+    if (!statuses) return [];
+    return notifOrders
+      .filter((o) => statuses.includes(o.status))
+      .filter((o) => userRoleCode !== 'customer' || Number(o.customer_id) === Number(currentUser?.id))
+      .map((o) => {
+        const meta = ORDER_STATUS_META[o.status] || { key: 'orderActive', tone: 'neutral' };
+        return {
+          id: o.id,
+          status: o.status,
+          title: o.order_no,
+          subtitle: [o.nahia, userRoleCode === 'customer' ? '' : o.customer_name].filter(Boolean).join(' · '),
+          statusLabel: ts(meta.key),
+          tone: meta.tone,
+          amount: formatAfn(o.total_afn, lang),
+        };
+      });
+  }, [notifOrders, userRoleCode, currentUser?.id, ts, lang]);
+
+  const onOpenNotification = useCallback(
+    (n) => {
+      dismissScreen();
+      if (userRoleCode === 'courier') {
+        onSwitchWorkspace('courier');
+      } else if (userRoleCode === 'customer') {
+        onSwitchWorkspace('express');
+        setExpressProfileSignal((v) => v + 1);
+      } else {
+        onSwitchWorkspace('pos:express_pick');
+      }
+      void n;
+    },
+    [dismissScreen, onSwitchWorkspace, userRoleCode]
+  );
+
+  const visibleNavGroups = useMemo(
+    () =>
+      navGroups
+        .map((g) => ({ ...g, items: g.items.filter((item) => allowed.includes(item.workspace)) }))
+        .filter((g) => g.items.length > 0),
+    [navGroups, allowed]
+  );
+
+  const posSectionLabel = (tab) => ts(POS_TAB_DEFS.find((d) => d.tab === tab)?.label || 'tabRegister');
+  const hasMore = userRoleCode === 'operator' || userRoleCode === 'owner';
+  const posNavForRole = userRoleCode === 'cashier' || userRoleCode === 'pharmacist';
+
+  const goWorkspace = (ws, tab) => {
+    if (screen) dismissScreen();
+    if (tab) setPosTab(tab);
+    onSwitchWorkspace(ws);
+  };
+
+  const bottomItems = (() => {
+    if (!isMobile) return [];
+    if (posNavForRole) {
+      return POS_TAB_DEFS.map((d) => ({
+        id: `pos:${d.tab}`,
+        label: ts(d.label),
+        active: !screen && workspace === 'pos' && posTab === d.tab,
+        onClick: () => goWorkspace('pos', d.tab),
+      }));
+    }
+    if (hasMore) {
+      const wsItems = [
+        { id: 'cloud', label: ts('wsCloud') },
+        { id: 'pos', label: ts('wsPos') },
+        { id: 'express', label: ts('wsExpress') },
+        { id: 'courier', label: ts('wsCourier') },
+      ].map((item) => ({
+        ...item,
+        active: !screen && workspace === item.id,
+        onClick: () => goWorkspace(item.id),
+      }));
+      return [
+        ...wsItems,
+        {
+          id: 'more',
+          label: ts('more'),
+          active: screen === 'more' || screen === 'profile',
+          onClick: () => openScreen('more'),
+        },
+      ];
+    }
+    return [];
+  })();
+
+  const sectionStripItems =
+    isMobile && hasMore && workspace === 'pos' && !screen
+      ? POS_TAB_DEFS.map((d) => ({
+          id: d.tab,
+          label: ts(d.label),
+          active: posTab === d.tab,
+          onClick: () => setPosTab(d.tab),
+        }))
+      : [];
+
+  const screenTitle =
+    screen === 'notifications'
+      ? ts('notifications')
+      : screen === 'more'
+      ? ts('more')
+      : screen === 'profile'
+      ? isGuest
+        ? ts('signInTitle')
+        : ts('profile')
+      : null;
+
+  const mobileSectionTitle = (() => {
+    if (workspace === 'express') return t('nav.expressLabel');
+    if (workspace === 'pos') return posSectionLabel(posTab);
+    if (workspace === 'courier') return t('nav.courier');
+    return t('nav.cloud');
+  })();
+
+  const resetSubCrumb = () => {
+    if (typeof subCrumb?.onReset === 'function') subCrumb.onReset();
+    setSubCrumb(null);
+  };
+
+  const mobileTitle = screenTitle || subCrumb?.label || mobileSectionTitle;
+  const mobileBack = screen ? dismissScreen : subCrumb ? resetSubCrumb : null;
+
+  const notFoundPath =
+    typeof window !== 'undefined' &&
+    window.location &&
+    !['/', '/index.html'].includes(window.location.pathname);
 
   const sharedProps = {
     lang,
@@ -635,16 +750,122 @@ export default function App() {
     liteMode,
     setLiteMode,
     onToggleLite,
-    expressProfileSignal: 0,
+    expressProfileSignal,
     expressUssdSignal,
   };
 
   const isMobileExpress = workspace === 'express';
-  const brandActionLabel = drawerOpen
-    ? t('nav.closeMenu')
-    : sidebarCollapsed
-    ? t('nav.expandSidebar')
-    : t('nav.collapseSidebar');
+
+  function handleDragMove(event) {
+    if (!dragRef.current || dragRef.current.changed) return;
+    const rtlFactor = dir === 'rtl' ? -1 : 1;
+    const delta = (event.clientX - dragRef.current.x) * rtlFactor;
+    if ((sidebarCollapsed && delta > 32) || (!sidebarCollapsed && delta < -32)) {
+      dragRef.current.changed = true;
+      toggleSidebarCollapsed();
+    }
+  }
+
+  const bellProps = canNotify
+    ? { count: notifications.length, label: ts('notifications'), onClick: () => openScreen('notifications') }
+    : null;
+
+  const brandActionLabel = sidebarCollapsed ? t('nav.expandSidebar') : t('nav.collapseSidebar');
+
+  const hasBottomNav = bottomItems.length > 1;
+  useEffect(() => {
+    // lets portaled sheets and floating bars read --bottom-nav-h from <html>
+    document.documentElement.dataset.bottomNav = hasBottomNav ? '1' : '0';
+  }, [hasBottomNav]);
+
+  const workspaceHost = !authReady ? null : !allowed.includes(workspace) ? (
+    <Notice text={ts('noAccess')} />
+  ) : (
+    <>
+      {workspace === 'express' && <ExpressWorkspace {...sharedProps} />}
+      {workspace === 'pos' && <PosWorkspace {...sharedProps} />}
+      {workspace === 'courier' && <CourierWorkspace {...sharedProps} />}
+      {workspace === 'cloud' && <CloudWorkspace {...sharedProps} />}
+    </>
+  );
+
+  const screenNode =
+    screen === 'notifications' ? (
+      <NotificationsPage ts={ts} items={notifications} onOpen={onOpenNotification} />
+    ) : (screen === 'profile' || screen === 'more') && isMobile ? (
+      <ProfilePage
+        brandName={t('app.brand')}
+        ts={ts}
+        t={t}
+        lang={lang}
+        setLang={setLang}
+        isGuest={isGuest}
+        displayName={displayName}
+        roleLabel={roleLabel}
+        avatarInitials={avatarInitials}
+        demoUsers={demoUsers}
+        currentUser={currentUser}
+        resolveName={resolveUserName}
+        getRoleLabel={getRoleLabel}
+        onPersona={handlePersonaChange}
+        onSignOut={() => handlePersonaChange('')}
+        storeOptions={storeOptions}
+        activeStoreId={activeStoreId}
+        setActiveStoreId={setActiveStoreId}
+        showExpressTools={workspace === 'express' || hasMore}
+        liteMode={liteMode}
+        onToggleLite={onToggleLite}
+        onUssd={() => {
+          setExpressUssdSignal((n) => n + 1);
+          goWorkspace('express');
+        }}
+      />
+    ) : null;
+
+  const stageClass = `content main-stage ${isMobileExpress && !screen ? 'main-stage--mobile-express' : ''}`.trim();
+
+  if (notFoundPath) {
+    return (
+      <div className="app-shell app-shell--notice" dir={dir} data-palette={PALETTE}>
+        <Notice text={ts('notFound')} />
+      </div>
+    );
+  }
+
+  if (isMobile) {
+    return (
+      <div
+        className={`app-shell m-shell ${bottomItems.length ? 'has-bottom-nav' : ''}`.trim()}
+        dir={dir}
+        data-palette={PALETTE}
+      >
+        <MobileTopBar
+          title={mobileTitle}
+          onBack={mobileBack}
+          backLabel={ts('back')}
+          onHome={() => goWorkspace(ROLE_HOME[userRoleCode] || 'express')}
+          bell={screen === 'notifications' ? null : bellProps}
+          avatar={
+            hasMore || screen === 'profile'
+              ? null
+              : {
+                  label: isGuest ? ts('signInTitle') : t('auth.profileSettings'),
+                  initials: isGuest ? <NavIcon id="user" size={16} /> : avatarInitials,
+                  onClick: () => openScreen('profile'),
+                }
+          }
+        />
+        <SectionStrip items={sectionStripItems} label={ts('sectionsOf')} />
+        <main id="workspace-content" tabIndex={-1} className={`${stageClass} m-stage`}>
+          {screenNode}
+          <div className="ws-host" hidden={Boolean(screenNode)}>
+            {workspaceHost}
+          </div>
+        </main>
+        <BottomNav items={bottomItems} label={t('nav.mainNavigation')} />
+      </div>
+    );
+  }
 
   return (
     <div
@@ -655,7 +876,6 @@ export default function App() {
       <a
         className="skip-link no-print"
         href="#workspace-content"
-        tabIndex={drawerOpen ? -1 : 0}
         onClick={(e) => {
           e.preventDefault();
           document.getElementById('workspace-content')?.focus();
@@ -664,61 +884,20 @@ export default function App() {
         {t('nav.skipToContent')}
       </a>
 
-      {drawerOpen && (
-        <button
-          type="button"
-          className="sidebar-scrim no-print"
-          aria-label={t('nav.closeMenu')}
-          tabIndex={-1}
-          onClick={closeDrawer}
-        />
-      )}
-
-      <aside
-        id="main-navigation"
-        className={`sidebar no-print ${drawerOpen ? 'sidebar-open is-open' : ''}`.trim()}
-        onKeyDown={handleSidebarKeyDown}
-        role={drawerOpen ? 'dialog' : undefined}
-        aria-modal={drawerOpen || undefined}
-        aria-label={drawerOpen ? t('nav.mainNavigation') : undefined}
-      >
+      <aside id="main-navigation" className="sidebar no-print">
         <div className="sidebar-top">
           <button
             type="button"
             className="brand-toggle"
-            onClick={drawerOpen ? closeDrawer : toggleSidebarCollapsed}
+            onClick={toggleSidebarCollapsed}
             aria-label={brandActionLabel}
             title={brandActionLabel}
-            aria-expanded={drawerOpen || !sidebarCollapsed}
+            aria-expanded={!sidebarCollapsed}
             aria-controls="sidebar-links"
           >
             <div className="brand">
               <div className="brand-mark">
-                <svg viewBox="0 0 40 40" fill="none" aria-hidden="true">
-                  <rect
-                    width="40"
-                    height="40"
-                    rx="10"
-                    fill="#18181B"
-                    style={{ fill: 'var(--brand, #18181B)' }}
-                  />
-                  <path
-                    d="M12 15.5h16l-1.5 13a2 2 0 0 1-2 1.75h-9a2 2 0 0 1-2-1.75L12 15.5Z"
-                    stroke="#FFFFFF"
-                    strokeWidth="2.15"
-                    strokeLinejoin="round"
-                  />
-                  <path
-                    d="M16 15.5v-2.25a4 4 0 0 1 8 0v2.25"
-                    stroke="#FFFFFF"
-                    strokeWidth="2.15"
-                    strokeLinecap="round"
-                  />
-                  <path
-                    d="M21.4 18.9 18 23.4h2.8l-.85 3.8 3.45-4.4h-2.75l.75-3.9Z"
-                    fill="#FF335F"
-                  />
-                </svg>
+                <BrandMark size={36} />
               </div>
               <div className="brand-copy">
                 <strong>{t('app.brand')}</strong>
@@ -726,33 +905,12 @@ export default function App() {
               </div>
             </div>
           </button>
-
-          <button
-            ref={closeButtonRef}
-            type="button"
-            className="icon-button mobile-close"
-            aria-label={t('nav.closeMenu')}
-            onClick={closeDrawer}
-          >
-            <svg
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              strokeLinecap="round"
-              aria-hidden="true"
-            >
-              <path d="M18 6 6 18M6 6l12 12" />
-            </svg>
-          </button>
         </div>
 
         <nav id="sidebar-links" aria-label={t('nav.mainNavigation')}>
-          {navGroups.map((group) => {
+          {visibleNavGroups.map((group) => {
             const isExpanded = !closedGroups[group.key];
-            const showItems = isExpanded || (sidebarCollapsed && !drawerOpen);
+            const showItems = isExpanded || sidebarCollapsed;
             return (
               <div className="nav-group" key={group.key}>
                 <button
@@ -779,9 +937,11 @@ export default function App() {
 
                 {showItems &&
                   group.items.map((item) => {
-                    const isSelected = item.posTab
-                      ? workspace === 'pos' && posTab === item.posTab
-                      : workspace === item.workspace;
+                    const isSelected =
+                      !screen &&
+                      (item.posTab
+                        ? workspace === 'pos' && posTab === item.posTab
+                        : workspace === item.workspace);
 
                     return (
                       <button
@@ -792,13 +952,14 @@ export default function App() {
                         aria-current={isSelected ? 'page' : undefined}
                         className={`nav-item ${isSelected ? 'selected' : ''}`.trim()}
                         onClick={() => {
+                          if (screen) dismissScreen();
                           if (item.posTab) {
                             setPosTab(item.posTab);
                           }
                           onSwitchWorkspace(item.workspace);
                         }}
                       >
-                        <SidebarNavIcon id={item.id} />
+                        <NavIcon id={item.id} size={18} />
                         <span className="nav-text">{item.label}</span>
                       </button>
                     );
@@ -807,10 +968,6 @@ export default function App() {
             );
           })}
         </nav>
-
-        <div className="sidebar-bottom">
-          <span className="sidebar-footnote">{t('nav.footnote')}</span>
-        </div>
 
         <div
           className="sidebar-drag"
@@ -845,96 +1002,73 @@ export default function App() {
       <div className="main-area">
         <header className="topbar no-print">
           <div className="topbar-left">
-            <button
-              ref={menuButtonRef}
-              type="button"
-              className="icon-button menu-button"
-              aria-label={t('nav.openMenu')}
-              aria-controls="main-navigation"
-              aria-expanded={drawerOpen}
-              onClick={() => setDrawerOpen((v) => !v)}
-            >
-              <svg
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                aria-hidden="true"
-              >
-                <path d="M4 6h16M4 12h16M4 18h16" />
-              </svg>
-            </button>
-
             <nav className="breadcrumb-track breadcrumbs" aria-label={t('nav.breadcrumb')}>
-              {workspace === 'express' &&
-                (subCrumb && subCrumb.label ? (
-                  <>
-                    <button
-                      type="button"
-                      className="workspace-crumb crumb-link"
-                      onClick={() => {
-                        if (typeof subCrumb.onReset === 'function') subCrumb.onReset();
-                        setSubCrumb(null);
-                      }}
-                    >
-                      {t('nav.expressLabel')}
-                    </button>
-                    <span aria-hidden="true" className="crumb-divider">
-                      /
-                    </span>
-                    <strong aria-current="page">{subCrumb.label}</strong>
-                  </>
-                ) : (
-                  <strong aria-current="page">{t('nav.expressLabel')}</strong>
-                ))}
-
-              {workspace === 'pos' && (
+              {screen === 'notifications' ? (
+                <strong aria-current="page">{ts('notifications')}</strong>
+              ) : (
                 <>
-                  <button
-                    type="button"
-                    className="workspace-crumb crumb-link"
-                    onClick={() => setPosTab('register')}
-                  >
-                    {t('nav.posParent')}
-                  </button>
-                  <span aria-hidden="true" className="crumb-divider">
-                    /
-                  </span>
-                  <strong aria-current="page">{currentSectionTitle}</strong>
-                </>
-              )}
+                  {workspace === 'express' &&
+                    (subCrumb && subCrumb.label ? (
+                      <>
+                        <button
+                          type="button"
+                          className="workspace-crumb crumb-link"
+                          onClick={resetSubCrumb}
+                        >
+                          {t('nav.expressLabel')}
+                        </button>
+                        <span aria-hidden="true" className="crumb-divider">
+                          /
+                        </span>
+                        <strong aria-current="page">{subCrumb.label}</strong>
+                      </>
+                    ) : (
+                      <strong aria-current="page">{t('nav.expressLabel')}</strong>
+                    ))}
 
-              {workspace === 'courier' && (
-                <>
-                  <span>{t('nav.logisticsParent')}</span>
-                  <span aria-hidden="true" className="crumb-divider">
-                    /
-                  </span>
-                  <strong aria-current="page">{t('nav.courier')}</strong>
-                </>
-              )}
+                  {workspace === 'pos' && (
+                    <>
+                      <button
+                        type="button"
+                        className="workspace-crumb crumb-link"
+                        onClick={() => setPosTab('register')}
+                      >
+                        {t('nav.posParent')}
+                      </button>
+                      <span aria-hidden="true" className="crumb-divider">
+                        /
+                      </span>
+                      <strong aria-current="page">{currentSectionTitle}</strong>
+                    </>
+                  )}
 
-              {workspace === 'cloud' && (
-                <>
-                  <button
-                    type="button"
-                    className="workspace-crumb crumb-link"
-                    onClick={() => {
-                      if (typeof subCrumb?.onReset === 'function') subCrumb.onReset();
-                      setSubCrumb(null);
-                    }}
-                  >
-                    {t('nav.cloud')}
-                  </button>
-                  <span aria-hidden="true" className="crumb-divider">
-                    /
-                  </span>
-                  <strong aria-current="page">
-                    {subCrumb?.label || t('cloud.tab.overviewShort')}
-                  </strong>
+                  {workspace === 'courier' && (
+                    <>
+                      <span>{t('nav.logisticsParent')}</span>
+                      <span aria-hidden="true" className="crumb-divider">
+                        /
+                      </span>
+                      <strong aria-current="page">{t('nav.courier')}</strong>
+                    </>
+                  )}
+
+                  {workspace === 'cloud' && (
+                    <>
+                      <button
+                        type="button"
+                        className="workspace-crumb crumb-link"
+                        onClick={resetSubCrumb}
+                      >
+                        {t('nav.cloud')}
+                      </button>
+                      <span aria-hidden="true" className="crumb-divider">
+                        /
+                      </span>
+                      <strong aria-current="page">
+                        {subCrumb?.label || t('cloud.tab.overviewShort')}
+                      </strong>
+                    </>
+                  )}
                 </>
               )}
             </nav>
@@ -994,6 +1128,27 @@ export default function App() {
                 );
               })}
             </div>
+
+            {bellProps && (
+              <button
+                type="button"
+                className="icon-button m-bell"
+                onClick={bellProps.onClick}
+                aria-label={
+                  bellProps.count > 0
+                    ? `${bellProps.label} (${bellProps.count})`
+                    : bellProps.label
+                }
+                style={{ width: 36, height: 36, minHeight: 36, position: 'relative' }}
+              >
+                <NavIcon id="bell" size={18} />
+                {bellProps.count > 0 && (
+                  <span className="m-badge tabular" aria-hidden="true">
+                    {bellProps.count > 9 ? '9+' : bellProps.count}
+                  </span>
+                )}
+              </button>
+            )}
 
             <span className="topbar-divider" aria-hidden="true" style={{ height: 22 }} />
 
@@ -1290,19 +1445,14 @@ export default function App() {
           </div>
         </header>
 
-        <main
-          id="workspace-content"
-          tabIndex={-1}
-          className={`content main-stage ${isMobileExpress ? 'main-stage--mobile-express' : ''}`.trim()}
-        >
+        <main id="workspace-content" tabIndex={-1} className={stageClass}>
           {loadingBootstrap && !bootstrapData && (
             <div className="loading-panel">{t('common.loading')}</div>
           )}
-
-          {workspace === 'express' && <ExpressWorkspace {...sharedProps} />}
-          {workspace === 'pos' && <PosWorkspace {...sharedProps} />}
-          {workspace === 'courier' && <CourierWorkspace {...sharedProps} />}
-          {workspace === 'cloud' && <CloudWorkspace {...sharedProps} />}
+          {screenNode}
+          <div className="ws-host" hidden={Boolean(screenNode)}>
+            {workspaceHost}
+          </div>
         </main>
       </div>
     </div>

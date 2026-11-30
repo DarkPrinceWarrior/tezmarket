@@ -6,7 +6,16 @@ import {
   pickLocalized,
   toPersianDigits,
 } from '../../api.js';
-import { Badge, DropdownSelect, EmptyState, Modal } from '../../components/SharedUI.jsx';
+import {
+  Badge,
+  DataCard,
+  DataCardList,
+  DropdownSelect,
+  EmptyState,
+  Modal,
+  StatStrip,
+} from '../../components/SharedUI.jsx';
+import { Feedback, Mono, PanelFilters, PanelHeader, useIsPhone } from './panelKit.jsx';
 import { createPosT } from './posLocale.js';
 import { playScannerBeep } from './sound.js';
 
@@ -20,7 +29,7 @@ const TRANSFERS_UI = {
     filterAll: 'Все',
     filterTransit: 'В пути',
     filterReceived: 'Принято',
-    filterDiscrepancy: 'Расхождения',
+    filterDiscrepancy: 'Разница',
     searchPh: 'Поиск накладной, склада или товара…',
     colInvoice: 'Накладная',
     colFrom: 'Откуда',
@@ -128,7 +137,7 @@ const TRANSFERS_UI = {
     filterAll: 'All',
     filterTransit: 'In Transit',
     filterReceived: 'Received',
-    filterDiscrepancy: 'Discrepancy',
+    filterDiscrepancy: 'Mismatch',
     searchPh: 'Search invoice, origin, or item…',
     colInvoice: 'Invoice',
     colFrom: 'Origin',
@@ -179,62 +188,12 @@ const MONO_INPUT_STYLE = {
   fontVariantNumeric: 'tabular-nums',
 };
 
-const HEADER_BTN_STYLE = {
-  minHeight: 38,
-  height: 38,
-  paddingBlock: 0,
-};
-
-const TOOLBAR_STYLE = {
-  padding: '16px 20px',
-  gap: 12,
-  alignItems: 'center',
-};
-
-const SEARCH_BOX_STYLE = {
-  minHeight: 38,
-  height: 38,
-  minWidth: 'min(100%, 300px)',
-  maxWidth: 380,
-  flex: '1 1 300px',
-};
-
-const TABS_TRACK_STYLE = {
-  minHeight: 38,
-  padding: 3,
-  alignItems: 'center',
-};
-
-const TAB_BTN_STYLE = {
-  minHeight: 30,
-  padding: '4px 12px',
-};
-
 const ROW_ACTIONS_STYLE = {
   display: 'inline-flex',
   alignItems: 'center',
   justifyContent: 'flex-end',
   gap: 8,
 };
-
-function SearchIcon() {
-  return (
-    <svg
-      width="16"
-      height="16"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <circle cx="11" cy="11" r="8" />
-      <path d="m21 21-4.3-4.3" />
-    </svg>
-  );
-}
 
 function fmtCount(val, lang) {
   const s = String(val ?? 0);
@@ -276,6 +235,7 @@ export function TransfersPanel({
 
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState(null);
+  const isPhone = useIsPhone();
 
   useEffect(() => {
     setFromLocation((prev) => (!prev || ALL_DEFAULT_ORIGINS.has(prev) ? ui.defaultOrigin : prev));
@@ -463,159 +423,155 @@ export function TransfersPanel({
     }
   };
 
-  return (
-    <div className="overview-page" style={{ display: 'grid', gap: 20, minWidth: 0 }}>
-      <section
-        className="page-intro"
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: '12px 16px',
-          marginBottom: 0,
-        }}
-      >
-        <h1 style={{ margin: 0, lineHeight: 1.2 }}>{ui.pageTitle}</h1>
-        <div className="toolbar-actions" style={{ flexWrap: 'wrap', gap: 10 }}>
+  const arrow = resolvedDir === 'rtl' ? '←' : '→';
+  const statusMeta = (trf) =>
+    trf.status === 'in_transit'
+      ? { tone: 'warning', label: ui.statusInTransit }
+      : trf.status === 'discrepancy'
+        ? { tone: 'danger', label: ui.statusDiscrepancy }
+        : { tone: 'success', label: ui.statusReceived };
+  const destLabelOf = (trf) => {
+    const targetId = Number(trf.to_store_id || activeStoreId || 1);
+    const destStoreObj = storeById[targetId];
+    return destStoreObj
+      ? pickLocalized(destStoreObj, 'name', lang)
+      : `${ui.storeLabelPrefix} #${fmtCount(targetId, lang)}`;
+  };
+  const receiveButton = (trf) => (
+    <button
+      type="button"
+      className="button primary small"
+      disabled={confirmingId === trf.id}
+      onClick={() => handleConfirmTransfer(trf)}
+    >
+      {confirmingId === trf.id ? '…' : ui.receiveBtn}
+    </button>
+  );
+
+  const emptyState = (
+    <EmptyState
+      title={t('common.empty')}
+      subtitle={transfers.length === 0 ? pt('transfersEmptySub') : ui.noFilteredSub}
+      action={
+        transfers.length === 0 ? (
           <button
             type="button"
-            className="button secondary"
-            style={HEADER_BTN_STYLE}
-            onClick={loadTransfers}
-            disabled={loading}
-          >
-            {t('common.refresh')}
-          </button>
-          <button
-            type="button"
-            className="button primary"
-            style={HEADER_BTN_STYLE}
+            className="button primary small"
             onClick={() => setCreateOpen(true)}
           >
             {ui.newTransferBtn}
           </button>
-        </div>
-      </section>
-
-      {feedback && (
-        <div
-          className={`notice ${feedback.tone === 'error' ? 'error' : 'success'}`}
-          style={{
-            margin: 0,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 12,
-          }}
-        >
-          <span>{feedback.text}</span>
+        ) : (
           <button
             type="button"
-            className="icon-button"
-            onClick={() => setFeedback(null)}
-            aria-label={t('common.close')}
+            className="button secondary small"
+            onClick={() => {
+              setSearchQuery('');
+              setStatusFilter('all');
+            }}
           >
-            ×
+            {ui.resetFilterBtn}
           </button>
-        </div>
-      )}
+        )
+      }
+    />
+  );
 
-      <div className="metric-ledger" style={{ marginBottom: 0 }}>
-        <div className="metric-cell">
-          <strong className="tabular">{fmtCount(metrics.total, lang)}</strong>
-          <div className="metric-cell-bottom">
-            <span style={{ fontSize: '12.5px', color: 'var(--muted, #666C7A)' }}>
-              {ui.metricTotal}
-            </span>
-          </div>
-        </div>
-        <div className="metric-cell">
-          <strong className="tabular">{fmtCount(metrics.inTransit, lang)}</strong>
-          <div className="metric-cell-bottom">
-            <span style={{ fontSize: '12.5px', color: 'var(--muted, #666C7A)' }}>
-              {ui.metricInTransit}
-            </span>
-          </div>
-        </div>
-        <div className="metric-cell">
-          <strong className="tabular">{fmtCount(metrics.received, lang)}</strong>
-          <div className="metric-cell-bottom">
-            <span style={{ fontSize: '12.5px', color: 'var(--muted, #666C7A)' }}>
-              {ui.metricReceived}
-            </span>
-          </div>
-        </div>
-      </div>
+  return (
+    <div className="overview-page pos-panel">
+      <PanelHeader
+        title={ui.pageTitle}
+        hideTitleOnPhone
+        onRefresh={loadTransfers}
+        refreshing={loading}
+        refreshLabel={t('common.refresh')}
+        primary={{ label: ui.newTransferBtn, onClick: () => setCreateOpen(true) }}
+      />
 
-      <section className="data-panel">
-        <div className="data-toolbar" style={TOOLBAR_STYLE}>
-          <label className="search-box" style={SEARCH_BOX_STYLE}>
-            <SearchIcon />
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={ui.searchPh}
-              aria-label={ui.searchPh}
-            />
-          </label>
-          <div
-            className="workspace-tabs"
-            role="tablist"
-            aria-label={ui.pageTitle}
-            style={TABS_TRACK_STYLE}
-          >
-            {[
-              { id: 'all', label: ui.filterAll },
-              { id: 'in_transit', label: ui.filterTransit },
-              { id: 'received', label: ui.filterReceived },
-              { id: 'discrepancy', label: ui.filterDiscrepancy },
-            ].map((tabItem) => (
-              <button
-                key={tabItem.id}
-                type="button"
-                role="tab"
-                style={TAB_BTN_STYLE}
-                aria-selected={statusFilter === tabItem.id}
-                aria-current={statusFilter === tabItem.id ? 'page' : undefined}
-                className={statusFilter === tabItem.id ? 'is-active' : ''}
-                onClick={() => setStatusFilter(tabItem.id)}
+      <Feedback feedback={feedback} onClose={() => setFeedback(null)} closeLabel={t('common.close')} />
+
+      <StatStrip
+        label={ui.pageTitle}
+        items={[
+          {
+            key: 'total',
+            label: ui.metricTotal,
+            value: fmtCount(metrics.total, lang),
+          },
+          {
+            key: 'transit',
+            label: ui.metricInTransit,
+            value: fmtCount(metrics.inTransit, lang),
+            tone: 'warning',
+            progress: metrics.total ? metrics.inTransit / metrics.total : 0,
+          },
+          {
+            key: 'received',
+            label: ui.metricReceived,
+            value: fmtCount(metrics.received, lang),
+            tone: 'success',
+            progress: metrics.total ? metrics.received / metrics.total : 0,
+          },
+        ]}
+      />
+
+      <PanelFilters
+        search={searchQuery}
+        onSearch={setSearchQuery}
+        placeholder={ui.searchPh}
+        ariaLabel={ui.pageTitle}
+        value={statusFilter}
+        onChange={setStatusFilter}
+        options={[
+          { value: 'all', label: ui.filterAll },
+          { value: 'in_transit', label: ui.filterTransit },
+          { value: 'received', label: ui.filterReceived },
+          { value: 'discrepancy', label: ui.filterDiscrepancy },
+        ]}
+      />
+
+      {filteredTransfers.length === 0 ? (
+        emptyState
+      ) : isPhone ? (
+        <DataCardList label={ui.pageTitle}>
+          {filteredTransfers.map((trf) => {
+            const items = Array.isArray(trf.items) ? trf.items : [];
+            const totalQty = items.reduce((s, it) => s + Number(it.qty || 0), 0);
+            const unitLabel = ui.units[items[0]?.unit || 'unit'] || items[0]?.unit || '';
+            return (
+              <DataCard
+                key={trf.id}
+                title={<Mono>{trf.transfer_no}</Mono>}
+                subtitle={
+                  <>
+                    {trf.from_location} {arrow} {destLabelOf(trf)}
+                  </>
+                }
+                status={statusMeta(trf)}
+                amount={items.length === 1 ? formatQty(totalQty, lang) : null}
+                amountSub={items.length === 1 ? unitLabel : null}
+                facts={[
+                  { label: ui.colItems, value: fmtCount(items.length, lang) },
+                  { label: pt('colDate'), value: formatDualDate(trf.created_at, lang) },
+                ]}
+                actions={trf.status === 'in_transit' ? receiveButton(trf) : null}
               >
-                {tabItem.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {filteredTransfers.length === 0 ? (
-          <EmptyState
-            title={t('common.empty')}
-            subtitle={transfers.length === 0 ? pt('transfersEmptySub') : ui.noFilteredSub}
-            action={
-              transfers.length === 0 ? (
-                <button
-                  type="button"
-                  className="button primary small"
-                  onClick={() => setCreateOpen(true)}
-                >
-                  {ui.newTransferBtn}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="button secondary small"
-                  onClick={() => {
-                    setSearchQuery('');
-                    setStatusFilter('all');
-                  }}
-                >
-                  {ui.resetFilterBtn}
-                </button>
-              )
-            }
-          />
-        ) : (
+                <ul className="pos-card-lines">
+                  {items.map((it, idx) => (
+                    <li key={idx}>
+                      <span>{pickLocalized(it, 'name', lang) || it.name_ru}</span>
+                      <span className="tabular">
+                        {formatQty(it.qty, lang)} {ui.units[it.unit || 'unit'] || it.unit || ui.units.unit}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </DataCard>
+            );
+          })}
+        </DataCardList>
+      ) : (
+        <section className="data-panel">
           <div className="table-scroll">
             <table className="data-table">
               <thead>
@@ -632,60 +588,36 @@ export function TransfersPanel({
               </thead>
               <tbody>
                 {filteredTransfers.map((trf) => {
-                  const inTransit = trf.status === 'in_transit';
-                  const tone = inTransit
-                    ? 'saffron'
-                    : trf.status === 'discrepancy'
-                    ? 'danger'
-                    : 'emerald';
-                  const statusLabel = inTransit
-                    ? ui.statusInTransit
-                    : trf.status === 'discrepancy'
-                    ? ui.statusDiscrepancy
-                    : ui.statusReceived;
-
-                  const targetId = Number(trf.to_store_id || activeStoreId || 1);
-                  const destStoreObj = storeById[targetId];
-                  const destLabel = destStoreObj
-                    ? pickLocalized(destStoreObj, 'name', lang)
-                    : `${ui.storeLabelPrefix} #${fmtCount(targetId, lang)}`;
-                  const arrow = resolvedDir === 'rtl' ? '←' : '→';
-
+                  const meta = statusMeta(trf);
                   const items = Array.isArray(trf.items) ? trf.items : [];
                   const totalQty = items.reduce((s, it) => s + Number(it.qty || 0), 0);
-                  const firstUnit = items[0]?.unit || 'unit';
-                  const unitLabel = ui.units[firstUnit] || firstUnit;
-
+                  const unitLabel = ui.units[items[0]?.unit || 'unit'] || items[0]?.unit || '';
                   return (
                     <tr key={trf.id}>
                       <td>
                         <code dir="ltr" style={CODE_PILL_STYLE}>
                           {trf.transfer_no}
                         </code>
-                        <span className="cell-secondary">
-                          {formatDualDate(trf.created_at, lang)}
-                        </span>
+                        <span className="cell-secondary">{formatDualDate(trf.created_at, lang)}</span>
                       </td>
                       <td>
                         <span>{trf.from_location}</span>
                         <span className="cell-secondary">
-                          {arrow} {destLabel}
+                          {arrow} {destLabelOf(trf)}
                         </span>
                       </td>
                       <td>
                         <div style={{ display: 'grid', gap: 4 }}>
-                          {items.map((it, idx) => {
-                            const itemUnit = ui.units[it.unit || 'unit'] || it.unit || ui.units.unit;
-                            return (
-                              <div key={idx} style={{ lineHeight: 1.4 }}>
-                                <strong>{pickLocalized(it, 'name', lang) || it.name_ru}</strong>
-                                <span className="muted tabular" style={{ fontSize: '12.5px' }}>
-                                  {' · '}
-                                  {formatQty(it.qty, lang)} {itemUnit}
-                                </span>
-                              </div>
-                            );
-                          })}
+                          {items.map((it, idx) => (
+                            <div key={idx} style={{ lineHeight: 1.4 }}>
+                              <strong>{pickLocalized(it, 'name', lang) || it.name_ru}</strong>
+                              <span className="muted tabular" style={{ fontSize: '12.5px' }}>
+                                {' · '}
+                                {formatQty(it.qty, lang)}{' '}
+                                {ui.units[it.unit || 'unit'] || it.unit || ui.units.unit}
+                              </span>
+                            </div>
+                          ))}
                         </div>
                       </td>
                       <td className="right number-value">
@@ -694,22 +626,15 @@ export function TransfersPanel({
                           : `${fmtCount(items.length, lang)} ${ui.itemsShort} · ${formatQty(totalQty, lang)} ${ui.unitsShort}`}
                       </td>
                       <td>
-                        <Badge tone={tone}>{statusLabel}</Badge>
+                        <Badge
+                          tone={meta.tone === 'warning' ? 'saffron' : meta.tone === 'danger' ? 'danger' : 'emerald'}
+                        >
+                          {meta.label}
+                        </Badge>
                       </td>
                       <td className="right" style={{ textAlign: 'end' }}>
                         <div className="row-actions" style={ROW_ACTIONS_STYLE}>
-                          {inTransit ? (
-                            <button
-                              type="button"
-                              className="button primary small"
-                              disabled={confirmingId === trf.id}
-                              onClick={() => handleConfirmTransfer(trf)}
-                            >
-                              {confirmingId === trf.id ? '…' : ui.receiveBtn}
-                            </button>
-                          ) : (
-                            <span className="muted">—</span>
-                          )}
+                          {trf.status === 'in_transit' ? receiveButton(trf) : <span className="muted">—</span>}
                         </div>
                       </td>
                     </tr>
@@ -718,85 +643,76 @@ export function TransfersPanel({
               </tbody>
             </table>
           </div>
-        )}
-      </section>
+        </section>
+      )}
 
       <Modal
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         title={pt('newTransferTitle')}
-        subtitle={ui.createSubtitle}
         dir={resolvedDir}
-      >
-        <form onSubmit={handleCreateTransfer} style={{ display: 'grid', gap: 16 }}>
-          <div
-            className="form-grid"
-            style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))' }}
-          >
-            <div className="field">
-              <label htmlFor="transfer-dest-store-select">{ui.destStoreLabel}</label>
-              <DropdownSelect
-                id="transfer-dest-store-select"
-                ariaLabel={ui.destStoreLabel}
-                value={String(destStoreId)}
-                options={storeOptions}
-                onChange={(e) => handleDestStoreChange(e?.target?.value ?? e?.value)}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="transfer-product-select">{pt('productLabel')}</label>
-              <DropdownSelect
-                id="transfer-product-select"
-                ariaLabel={pt('productLabel')}
-                value={String(selectedProductId || '')}
-                options={productOptions}
-                disabled={storeProducts.length === 0}
-                onChange={(e) =>
-                  setSelectedProductId(String(e?.target?.value ?? e?.value ?? ''))
-                }
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="transfer-origin-input">{pt('fromWarehouseLabel')}</label>
-              <input
-                id="transfer-origin-input"
-                type="text"
-                value={fromLocation}
-                onChange={(e) => setFromLocation(e.target.value)}
-                required
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="transfer-qty-input">{pt('qtyLabel')}</label>
-              <input
-                id="transfer-qty-input"
-                type="number"
-                dir="ltr"
-                style={MONO_INPUT_STYLE}
-                min="1"
-                step="1"
-                value={transferQty}
-                onChange={(e) => setTransferQty(e.target.value)}
-                required
-              />
-            </div>
-          </div>
-
-          <div className="modal-actions">
-            <button
-              type="button"
-              className="button secondary"
-              onClick={() => setCreateOpen(false)}
-            >
+        footer={
+          <>
+            <button type="button" className="button secondary" onClick={() => setCreateOpen(false)}>
               {t('common.cancel')}
             </button>
             <button
               type="submit"
+              form="transfer-create-form"
               className="button primary"
               disabled={creating || storeProducts.length === 0}
             >
               {pt('createTransferBtn')}
             </button>
+          </>
+        }
+      >
+        <form id="transfer-create-form" onSubmit={handleCreateTransfer} className="pos-sheet-form">
+          <div className="field">
+            <label htmlFor="transfer-dest-store-select">{ui.destStoreLabel}</label>
+            <DropdownSelect
+              id="transfer-dest-store-select"
+              ariaLabel={ui.destStoreLabel}
+              value={String(destStoreId)}
+              options={storeOptions}
+              onChange={(e) => handleDestStoreChange(e?.target?.value ?? e?.value)}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="transfer-product-select">{pt('productLabel')}</label>
+            <DropdownSelect
+              id="transfer-product-select"
+              ariaLabel={pt('productLabel')}
+              value={String(selectedProductId || '')}
+              options={productOptions}
+              disabled={storeProducts.length === 0}
+              onChange={(e) => setSelectedProductId(String(e?.target?.value ?? e?.value ?? ''))}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="transfer-origin-input">{pt('fromWarehouseLabel')}</label>
+            <input
+              id="transfer-origin-input"
+              type="text"
+              value={fromLocation}
+              onChange={(e) => setFromLocation(e.target.value)}
+              required
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="transfer-qty-input">{pt('qtyLabel')}</label>
+            <input
+              id="transfer-qty-input"
+              type="number"
+              inputMode="numeric"
+              dir="ltr"
+              style={MONO_INPUT_STYLE}
+              min="1"
+              step="1"
+              value={transferQty}
+              onChange={(e) => setTransferQty(e.target.value)}
+              required
+            />
           </div>
         </form>
       </Modal>

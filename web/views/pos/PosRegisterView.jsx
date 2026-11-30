@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   apiFetch,
   formatAfn,
@@ -9,9 +10,12 @@ import {
 } from '../../api.js';
 import {
   Badge,
+  DataCard,
+  DataCardList,
   DropdownSelect,
   EmptyState,
   Modal,
+  PageHeader,
   dismissDetailsPopup,
 } from '../../components/SharedUI.jsx';
 import { ScannerDock, buildScannerPresets } from './ScannerDock.jsx';
@@ -40,6 +44,58 @@ function formatTrimmedQty(value, lang = 'ru') {
   const num = Number(Number(value || 0).toFixed(2));
   const raw = String(num);
   return lang === 'fa' || lang === 'ps' ? toPersianDigits(raw) : raw;
+}
+
+const PHONE_QUERY = '(max-width: 699px)';
+
+function useMediaQuery(query) {
+  const read = () =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia(query).matches
+      : false;
+  const [matches, setMatches] = useState(read);
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+    const mq = window.matchMedia(query);
+    const onChange = () => setMatches(mq.matches);
+    onChange();
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, [query]);
+  return matches;
+}
+
+function ChevronUpIcon() {
+  return (
+    <svg
+      width="18"
+      height="18"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      aria-hidden="true"
+      style={{ flexShrink: 0 }}
+    >
+      <path d="m4 10 4-4 4 4" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function CloseIcon() {
+  return (
+    <svg
+      width="18"
+      height="18"
+      viewBox="0 0 18 18"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      aria-hidden="true"
+    >
+      <path d="M4.5 4.5l9 9M13.5 4.5l-9 9" strokeLinecap="round" />
+    </svg>
+  );
 }
 
 function ChevronDownIcon({ className = '' }) {
@@ -117,6 +173,8 @@ export function PosRegisterView({
   const quickSkuFormId = useId();
   const presetsRef = useRef(null);
 
+  const phone = useMediaQuery(PHONE_QUERY);
+  const [cartOpen, setCartOpen] = useState(false);
   const [cart, setCart] = useState([]);
   const [tileCategory, setTileCategory] = useState('all');
   const [catalogQuery, setCatalogQuery] = useState('');
@@ -190,10 +248,10 @@ export function PosRegisterView({
       ...nasiyaCustomers.map((nc) => ({
         value: String(nc.id),
         label: nc.name,
-        badge: `${formatAfn(nc.balance_afn, lang)} / ${formatAfn(nc.credit_limit_afn, lang)}`,
+        badge: `${dir === 'rtl' ? '\u2067' : '\u2066'}${formatAfn(nc.balance_afn, lang)} / ${formatAfn(nc.credit_limit_afn, lang)}\u2069`,
       })),
     ],
-    [nasiyaCustomers, lang, t]
+    [nasiyaCustomers, lang, dir, t]
   );
 
   const handleNasiyaChange = (eOrVal) => {
@@ -752,6 +810,316 @@ export function PosRegisterView({
   const cashNum = Number(normalizeDigits(cashAfnInput)) || 0;
   const isExactSelected = cashAfnInput !== '' && Math.abs(cashNum - subtotalAfn) < 0.01;
 
+  const cartQtyByProduct = useMemo(() => {
+    const map = new Map();
+    cart.forEach((l) => map.set(l.product.id, (map.get(l.product.id) || 0) + Number(l.qty || 0)));
+    return map;
+  }, [cart]);
+
+  const openCart = () => {
+    if (!cart.length) return;
+    try {
+      window.history.pushState({ posCart: true }, '');
+    } catch {
+      // history unavailable: the close button still works
+    }
+    setCartOpen(true);
+  };
+
+  const closeCart = () => {
+    if (typeof window !== 'undefined' && window.history.state?.posCart) {
+      window.history.back();
+    } else {
+      setCartOpen(false);
+    }
+  };
+
+  // Full-page check: system Back, Escape, scroll lock; auto-close when the check empties or the viewport grows.
+  useEffect(() => {
+    if (!cartOpen) return undefined;
+    const onPop = () => setCartOpen(false);
+    const onKey = (e) => {
+      if (e.key === 'Escape' && !e.defaultPrevented) closeCart();
+    };
+    window.addEventListener('popstate', onPop);
+    window.addEventListener('keydown', onKey);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      window.removeEventListener('popstate', onPop);
+      window.removeEventListener('keydown', onKey);
+      document.body.style.overflow = prevOverflow;
+    };
+    // closeCart only reads window.history
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cartOpen]);
+
+  useEffect(() => {
+    if (cartOpen && (!phone || cart.length === 0)) closeCart();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cartOpen, phone, cart.length]);
+
+  const renderLine = (line) => {
+    const unitPrice = calcLineUnitPrice(line.product, line.sale_unit);
+    const lineTotal = Math.round(unitPrice * line.qty * 100) / 100;
+    const canBlister = Number(line.product.blisters_per_pack || 1) > 1;
+    const canSeer = line.product.unit === 'kg' || line.sale_unit === 'seer';
+    const unitChoices = canBlister ? ['pack', 'blister'] : canSeer ? ['kg', 'seer'] : null;
+    const name = pickLocalized(line.product, 'name', lang);
+    const controls = (
+      <div className="pos-line-controls">
+        <div className="pos-stepper">
+          <button
+            type="button"
+            className="pos-qty-btn"
+            aria-label={t('common.decrease')}
+            onClick={() => handleStepCartLine(line, -1)}
+          >
+            −
+          </button>
+          <span dir="ltr" className="pos-stepper-qty">
+            {formatTrimmedQty(line.qty, lang)}
+          </span>
+          <button
+            type="button"
+            className="pos-qty-btn"
+            aria-label={t('common.increase')}
+            onClick={() => handleStepCartLine(line, 1)}
+          >
+            +
+          </button>
+        </div>
+        {unitChoices ? (
+          <div className="pos-unit-pills" role="group" aria-label={pt('colQtyUnit')}>
+            {unitChoices.map((u) => {
+              const activeU = line.sale_unit === u;
+              return (
+                <button
+                  key={u}
+                  type="button"
+                  className={`pos-unit-pill ${activeU ? 'is-active' : ''}`.trim()}
+                  aria-pressed={activeU}
+                  onClick={() =>
+                    setCart((prev) =>
+                      prev.map((it) => (it.lineId === line.lineId ? { ...it, sale_unit: u } : it))
+                    )
+                  }
+                >
+                  {t(`pos.unit.${u}`, u)}
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
+      </div>
+    );
+    const totalNode = <bdi dir={dir}>{formatAfn(lineTotal, lang)}</bdi>;
+    if (phone) {
+      return (
+        <DataCard
+          key={line.lineId}
+          title={name}
+          subtitle={
+            <>
+              <bdi dir={dir}>{formatAfn(unitPrice, lang)}</bdi> · {t(`pos.unit.${line.sale_unit}`, line.sale_unit)}
+            </>
+          }
+          amount={totalNode}
+        >
+          {controls}
+        </DataCard>
+      );
+    }
+    return (
+      <div key={line.lineId} className="pos-line">
+        <div className="pos-line-head">
+          <span className="pos-line-name">{name}</span>
+          <strong className="number-value">{totalNode}</strong>
+        </div>
+        {controls}
+      </div>
+    );
+  };
+
+  const renderTender = () => (
+    <div className="pos-tender">
+      <div className="pos-pay-tabs" role="group" aria-label={pt('payMethodLabel')}>
+        {paymentTabs.map((m) => {
+          const active = payMode === m.id;
+          return (
+            <button
+              key={m.id}
+              type="button"
+              aria-pressed={active}
+              className={active ? 'is-active' : ''}
+              onClick={() => setPayMode(m.id)}
+            >
+              {m.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {payMode === 'cash_afn' && (
+        <>
+          <div className="pos-tender-chips">
+            <button
+              type="button"
+              disabled={cart.length === 0}
+              className={`pos-tender-chip ${cart.length > 0 && isExactSelected ? 'is-active' : ''}`.trim()}
+              onClick={() => {
+                setShowCustomCashInput(false);
+                setCashAfnInput(subtotalAfn > 0 ? String(subtotalAfn) : '');
+              }}
+            >
+              {t('express.exactCash')}
+            </button>
+            {[100, 500, 1000].map((bill) => {
+              const activeBill = cart.length > 0 && cashAfnInput !== '' && cashNum === bill;
+              return (
+                <button
+                  key={bill}
+                  type="button"
+                  disabled={cart.length === 0}
+                  className={`pos-tender-chip ${activeBill ? 'is-active' : ''}`.trim()}
+                  onClick={() => {
+                    setShowCustomCashInput(false);
+                    setCashAfnInput(String(bill));
+                  }}
+                >
+                  <bdi dir={dir}>{formatAfn(bill, lang)}</bdi>
+                </button>
+              );
+            })}
+          </div>
+
+          {cart.length > 0 && (
+            <div className="pos-cash-row">
+              {showCustomCashInput ? (
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  dir="ltr"
+                  autoFocus
+                  className="pos-input"
+                  aria-label={pt('cashCustomBtn')}
+                  value={cashAfnInput}
+                  onChange={(e) => setCashAfnInput(e.target.value)}
+                  placeholder={formatAfn(subtotalAfn, lang)}
+                />
+              ) : (
+                <button
+                  type="button"
+                  className="pos-text-btn"
+                  onClick={() => setShowCustomCashInput(true)}
+                >
+                  {pt('cashCustomBtn')}
+                </button>
+              )}
+              {subtotalAfn > 0 && changeAfn > 0 && (
+                <div className="pos-change">
+                  {t('pos.change')}:{' '}
+                  <strong>
+                    <bdi dir={dir}>{formatAfn(changeAfn, lang)}</bdi>
+                  </strong>
+                </div>
+              )}
+            </div>
+          )}
+        </>
+      )}
+
+      {payMode === 'hesabpay' && (
+        <div className="pos-pay-hint">
+          {hesabpayCustomerQr ? (
+            <strong>
+              {pt('hesabCardScanned')}{' '}
+              <bdi dir="ltr" style={{ fontFamily: MONO_FONT }}>
+                {hesabpayCustomerQr.phone}
+              </bdi>
+            </strong>
+          ) : (
+            <span>{pt('hesabShortHint')}</span>
+          )}
+        </div>
+      )}
+
+      {payMode === 'nasiya' && (
+        <div className="pos-nasiya">
+          <DropdownSelect
+            value={selectedNasiyaId}
+            onChange={handleNasiyaChange}
+            onValueChange={handleNasiyaChange}
+            options={nasiyaOptions}
+            placeholder={`— ${t('pos.nasiyaSelect')} —`}
+            ariaLabel={t('pos.nasiyaSelect')}
+          />
+          {selectedNasiya && (
+            <div className="pos-nasiya-facts">
+              <span>
+                {pt('debtLabel')}: <strong>{formatAfn(selectedNasiya.balance_afn, lang)}</strong>
+              </span>
+              <span>
+                {pt('limitLabel')}: <strong>{formatAfn(selectedNasiya.credit_limit_afn, lang)}</strong>
+              </span>
+            </div>
+          )}
+          {nasiyaExceeded && <div className="notice error">{pt('nasiyaLimitError')}</div>}
+        </div>
+      )}
+
+      {payMode === 'split' && (
+        <div className="pos-split">
+          <div className="pos-split-grid">
+            {[
+              ['splitCashAfn', cashAfnInput, setCashAfnInput],
+              ['splitHesab', hesabpayInput, setHesabpayInput],
+              ['splitUsdPh', cashUsdInput, setCashUsdInput],
+              ['splitNasiya', nasiyaInput, setNasiyaInput],
+            ].map(([key, value, setter]) => (
+              <label key={key} className="pos-split-field">
+                <span>{pt(key)}</span>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  dir="ltr"
+                  className="pos-input"
+                  value={value}
+                  onChange={(e) => setter(e.target.value)}
+                  placeholder="0"
+                />
+              </label>
+            ))}
+          </div>
+          {showSplitNasiyaSelect && (
+            <div className="pos-nasiya">
+              <DropdownSelect
+                value={selectedNasiyaId}
+                onChange={handleNasiyaChange}
+                onValueChange={handleNasiyaChange}
+                options={nasiyaOptions}
+                placeholder={`— ${t('pos.nasiyaSelect')} —`}
+                ariaLabel={t('pos.nasiyaSelect')}
+              />
+              {nasiyaExceeded && <div className="notice error">{pt('nasiyaLimitError')}</div>}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
+  const chargeButton = (
+    <button
+      type="button"
+      className="button primary pos-checkout-cta"
+      onClick={handleCheckout}
+      disabled={!cart.length || submitting || nasiyaExceeded}
+    >
+      {pt('checkoutBtnLabel')}
+    </button>
+  );
+
   return (
     <div style={{ display: 'grid', gap: 16, minWidth: 0 }}>
       <style>{`
@@ -946,33 +1314,135 @@ export function PosRegisterView({
           background: #F3F4F7;
           border-color: #CBD5E1;
         }
-        .pos-catalog-grid {
-          padding: 18px 20px 20px;
+        .pos-catalog-panel {
           display: grid;
-          grid-template-columns: repeat(3, minmax(0, 1fr));
+          gap: 16px;
+          min-width: 0;
+        }
+        .pos-cats {
+          display: flex;
+          gap: 8px;
+          overflow-x: auto;
+          overscroll-behavior-x: contain;
+          scrollbar-width: none;
+          padding-block: 2px;
+          -webkit-overflow-scrolling: touch;
+        }
+        .pos-cats::-webkit-scrollbar {
+          display: none;
+        }
+        .pos-cats > button {
+          flex: 0 0 auto;
+          min-height: 44px;
+          padding-inline: 16px;
+          border: 1px solid var(--line, #E4E7EC);
+          border-radius: 999px;
+          background: var(--surface, #FFFFFF);
+          color: var(--muted, #666C7A);
+          font-size: 14px;
+          font-weight: 500;
+          white-space: nowrap;
+          cursor: pointer;
+          transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+        }
+        .pos-cats > button.is-active {
+          background: var(--brand, #18181B);
+          border-color: var(--brand, #18181B);
+          color: #FFFFFF;
+          font-weight: 600;
+        }
+        .pos-catalog-grid {
+          display: grid;
+          grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
           gap: 12px;
         }
         .pos-catalog-tile {
-          background: #FFFFFF;
-          border: 1px solid #E4E7EC;
-          border-radius: 12px;
-          padding: 14px 16px;
-          text-align: start;
+          position: relative;
           display: flex;
           flex-direction: column;
           justify-content: space-between;
           gap: 12px;
           min-width: 0;
-          min-height: 108px;
+          min-height: 104px;
+          padding: 14px 16px;
+          text-align: start;
+          background: var(--surface, #FFFFFF);
+          border: 1px solid var(--line, #E4E7EC);
+          border-radius: var(--radius-card, 12px);
           cursor: pointer;
-          transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+          transition: border-color 0.15s ease, background-color 0.15s ease;
         }
         .pos-catalog-tile:hover {
-          border-color: #CBD5E1;
-          background: #FAFBFD;
+          border-color: var(--border-strong, #CBD5E1);
         }
         .pos-catalog-tile:active {
-          transform: translateY(0.5px);
+          background: var(--surface-hover, #F3F5F9);
+        }
+        .pos-tile-name {
+          font-size: 14px;
+          font-weight: 500;
+          line-height: 1.4;
+          color: var(--ink, #111318);
+          overflow-wrap: anywhere;
+        }
+        .pos-catalog-tile.has-qty .pos-tile-name {
+          padding-inline-end: 40px;
+        }
+        .pos-tile-badge {
+          position: absolute;
+          inset-block-start: 10px;
+          inset-inline-end: 10px;
+          min-width: 28px;
+          height: 24px;
+          padding-inline: 8px;
+          border-radius: 12px;
+          background: var(--brand, #18181B);
+          color: #FFFFFF;
+          font-size: 12px;
+          font-weight: 600;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          white-space: nowrap;
+        }
+        .pos-tile-foot {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          margin-top: auto;
+        }
+        .pos-tile-stock {
+          font-size: 12px;
+          color: var(--muted, #666C7A);
+          white-space: nowrap;
+          font-variant-numeric: tabular-nums;
+        }
+        .pos-tile-foot > strong {
+          font-size: 15px;
+          font-weight: 600;
+          color: var(--ink, #111318);
+          white-space: nowrap;
+          font-variant-numeric: tabular-nums;
+        }
+        .pos-status {
+          margin: 0;
+          border-radius: 10px;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 12px;
+        }
+        .pos-dismiss {
+          width: 36px !important;
+          height: 36px !important;
+          min-width: 36px !important;
+          min-height: 36px !important;
+          padding: 0 !important;
+          flex-shrink: 0;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
         }
         .pos-sticky-col {
           position: sticky;
@@ -982,53 +1452,127 @@ export function PosRegisterView({
           min-width: 0;
         }
         .pos-check-panel {
-          border: 1px solid #E4E7EC;
-          border-radius: 12px;
-          background: #FFFFFF;
+          border: 1px solid var(--line, #E4E7EC);
+          border-radius: var(--radius-card, 12px);
+          background: var(--surface, #FFFFFF);
           overflow: visible;
         }
         .pos-check-head {
-          padding: 16px 20px;
-          border-bottom: 1px solid #EEF0F4;
+          padding: 8px 12px 8px 20px;
+          min-height: 56px;
+          border-bottom: 1px solid var(--line-subtle, #EEF0F4);
           display: flex;
           align-items: center;
           justify-content: space-between;
           gap: 10px;
         }
+        [dir='rtl'] .pos-check-head {
+          padding: 8px 20px 8px 12px;
+        }
         .pos-check-head h2 {
           margin: 0;
           font-size: 16px;
           font-weight: 600;
-          color: #111318;
+          color: var(--ink, #111318);
           letter-spacing: -0.015em;
           font-variant-numeric: tabular-nums;
         }
-        .pos-clear-btn {
+        .pos-text-btn {
+          min-height: 44px;
+          padding-inline: 10px;
           background: transparent;
           border: 0;
-          padding: 4px 6px;
-          border-radius: 6px;
-          font-size: 12.5px;
+          border-radius: 8px;
+          font-size: 14px;
           font-weight: 500;
-          color: #666C7A;
+          color: var(--muted, #666C7A);
           cursor: pointer;
           transition: color 0.14s ease, background-color 0.14s ease;
         }
-        .pos-clear-btn:hover {
-          color: #E11D48;
-          background: #FFF1F2;
+        .pos-text-btn:hover {
+          color: var(--ink, #111318);
+          background: var(--surface-subtle, #F3F4F7);
+        }
+        .pos-check-empty {
+          padding: 32px 20px;
+          text-align: center;
+          color: var(--muted, #666C7A);
+          font-size: 14px;
+          line-height: 1.4;
+        }
+        .pos-check-empty > strong {
+          display: block;
+          margin-bottom: 4px;
+          color: var(--ink, #111318);
+          font-weight: 600;
+        }
+        .pos-lines {
+          padding: 0 20px;
+          max-height: max(120px, calc(100dvh - 560px));
+          overflow-y: auto;
+          overscroll-behavior: contain;
+        }
+        .pos-line {
+          display: grid;
+          gap: 8px;
+          padding: 12px 0;
+          border-bottom: 1px solid var(--line-subtle, #EEF0F4);
+        }
+        .pos-line:last-child {
+          border-bottom: 0;
+        }
+        .pos-line-head {
+          display: flex;
+          align-items: baseline;
+          justify-content: space-between;
+          gap: 12px;
+        }
+        .pos-line-name {
+          min-width: 0;
+          font-size: 14px;
+          font-weight: 500;
+          line-height: 1.4;
+          color: var(--ink, #111318);
+          overflow-wrap: anywhere;
+        }
+        .pos-line-head > strong {
+          flex: 0 0 auto;
+          font-size: 14px;
+          font-weight: 600;
+          color: var(--ink, #111318);
+          white-space: nowrap;
+          font-variant-numeric: tabular-nums;
+        }
+        .pos-line-controls {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 12px;
+        }
+        .pos-stepper {
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+          font-variant-numeric: tabular-nums;
+        }
+        .pos-stepper-qty {
+          min-width: 36px;
+          text-align: center;
+          font-size: 15px;
+          font-weight: 600;
+          color: var(--ink, #111318);
         }
         .pos-qty-btn {
-          width: 28px !important;
-          height: 28px !important;
-          min-width: 28px !important;
-          min-height: 28px !important;
+          width: 36px !important;
+          height: 36px !important;
+          min-width: 36px !important;
+          min-height: 36px !important;
           padding: 0 !important;
-          border-radius: 7px !important;
-          background: #F3F4F7 !important;
-          border: 1px solid #E4E7EC !important;
-          color: #111318 !important;
-          font-size: 15px !important;
+          border-radius: 8px !important;
+          background: var(--surface-subtle, #F3F4F7) !important;
+          border: 1px solid var(--line, #E4E7EC) !important;
+          color: var(--ink, #111318) !important;
+          font-size: 18px !important;
           font-weight: 600 !important;
           line-height: 1 !important;
           display: inline-flex;
@@ -1038,77 +1582,122 @@ export function PosRegisterView({
           transition: background-color 0.12s ease, border-color 0.12s ease;
         }
         .pos-qty-btn:hover {
-          background: #E4E7EC !important;
-          border-color: #CBD5E1 !important;
+          background: var(--line, #E4E7EC) !important;
         }
         .pos-unit-pills {
           display: inline-flex;
           align-items: center;
           gap: 2px;
           padding: 2px;
-          border-radius: 6px;
-          background: #F3F4F7;
-          width: fit-content;
+          border-radius: 10px;
+          background: var(--chip-bg, #EEF0F5);
         }
         .pos-unit-pill {
+          min-height: 32px;
+          padding-inline: 12px;
           border: 0;
+          border-radius: 8px;
           background: transparent;
-          color: #666C7A;
-          font-size: 11px;
+          color: var(--muted, #666C7A);
+          font-size: 13px;
           font-weight: 500;
-          padding: 2px 7px;
-          border-radius: 4px;
+          line-height: 1.2;
+          white-space: nowrap;
           cursor: pointer;
-          line-height: 1.3;
         }
         .pos-unit-pill.is-active {
-          background: #FFFFFF;
-          color: #111318;
+          background: var(--surface, #FFFFFF);
+          color: var(--ink, #111318);
+          font-weight: 700;
+          box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+        }
+        .pos-check-total {
+          padding: 16px 20px;
+          border-top: 1px solid var(--line-subtle, #EEF0F4);
+          display: flex;
+          align-items: baseline;
+          justify-content: space-between;
+          gap: 12px;
+        }
+        .pos-check-total > span {
+          font-size: 15px;
           font-weight: 600;
-          box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+          color: var(--ink, #111318);
+        }
+        .pos-check-total > strong {
+          font-size: 24px;
+          font-weight: 700;
+          color: var(--ink, #111318);
+          letter-spacing: -0.02em;
+          line-height: 1.15;
+          font-variant-numeric: tabular-nums;
+        }
+        .pos-check-pay {
+          padding: 16px 20px 20px;
+          border-top: 1px solid var(--line-subtle, #EEF0F4);
+          display: grid;
+          gap: 12px;
+        }
+        .pos-tender {
+          display: grid;
+          gap: 12px;
+          min-width: 0;
         }
         .pos-pay-tabs {
-          width: 100%;
-          display: grid !important;
-          grid-template-columns: repeat(4, minmax(0, 1fr));
-          gap: 3px;
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 2px;
+          padding: 2px;
+          border-radius: 10px;
+          background: var(--chip-bg, #EEF0F5);
         }
         .pos-pay-tabs > button {
-          padding-inline: 6px !important;
+          min-height: 44px;
+          padding-inline: 8px;
+          border: 0;
+          border-radius: 8px;
+          background: transparent;
+          color: var(--muted, #666C7A);
+          font-size: 14px;
+          font-weight: 500;
+          line-height: 1.2;
           text-align: center;
-          justify-content: center;
-          white-space: nowrap;
-          overflow: hidden;
-          text-overflow: ellipsis;
-          font-size: 12.5px !important;
+          cursor: pointer;
+        }
+        .pos-pay-tabs > button.is-active {
+          background: var(--surface, #FFFFFF);
+          color: var(--ink, #111318);
+          font-weight: 700;
+          box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+        }
+        .pos-tender-chips {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 8px;
         }
         .pos-tender-chip {
-          height: 36px;
-          min-height: 36px;
-          padding-inline: 6px;
-          border-radius: 8px;
-          background: #FFFFFF;
-          border: 1px solid #E4E7EC;
-          color: #111318;
-          font-size: 13px;
+          min-height: 44px;
+          padding-inline: 8px;
+          border-radius: 10px;
+          background: var(--surface, #FFFFFF);
+          border: 1px solid var(--line, #E4E7EC);
+          color: var(--ink, #111318);
+          font-size: 15px;
           font-weight: 500;
           font-variant-numeric: tabular-nums;
           display: inline-flex;
           align-items: center;
           justify-content: center;
+          text-align: center;
           cursor: pointer;
-          white-space: nowrap;
           transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
         }
         .pos-tender-chip:hover:not(:disabled) {
-          border-color: #CBD5E1;
-          background: #FAFBFD;
+          border-color: var(--border-strong, #CBD5E1);
         }
         .pos-tender-chip:disabled {
           opacity: 0.48;
           cursor: not-allowed;
-          background: #F7F8FA;
-          color: #9CA3AF;
         }
         .pos-tender-chip.is-active {
           background: var(--brand, #18181B) !important;
@@ -1116,20 +1705,111 @@ export function PosRegisterView({
           color: #FFFFFF !important;
           font-weight: 600;
         }
+        .pos-cash-row {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 12px;
+          flex-wrap: wrap;
+        }
+        .pos-cash-row .pos-input {
+          flex: 1 1 140px;
+        }
+        .pos-change {
+          font-size: 14px;
+          color: var(--muted, #666C7A);
+          white-space: nowrap;
+          font-variant-numeric: tabular-nums;
+        }
+        .pos-change > strong {
+          color: var(--ink, #111318);
+          font-weight: 700;
+        }
+        .pos-input {
+          width: 100%;
+          min-width: 0;
+          min-height: 48px;
+          padding: 0 14px;
+          border: 1px solid var(--line, #E4E7EC);
+          border-radius: 10px;
+          background: var(--surface, #FFFFFF);
+          color: var(--ink, #111318);
+          font: inherit;
+          font-size: 16px;
+          font-variant-numeric: tabular-nums;
+        }
+        .pos-input:focus-visible {
+          outline: 2px solid var(--cobalt, #2563EB);
+          outline-offset: 1px;
+          border-color: var(--cobalt, #2563EB);
+        }
+        .pos-pay-hint {
+          font-size: 14px;
+          line-height: 1.4;
+          color: var(--muted, #666C7A);
+        }
+        .pos-pay-hint > strong {
+          color: var(--ink, #111318);
+        }
+        .pos-nasiya,
+        .pos-split {
+          display: grid;
+          gap: 12px;
+          min-width: 0;
+        }
+        .pos-nasiya-facts {
+          display: flex;
+          justify-content: space-between;
+          gap: 12px;
+          flex-wrap: wrap;
+          font-size: 13px;
+          color: var(--muted, #666C7A);
+          font-variant-numeric: tabular-nums;
+        }
+        .pos-nasiya-facts strong {
+          color: var(--ink, #111318);
+        }
+        .pos-nasiya .notice {
+          margin: 0;
+        }
+        .pos-split-grid {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 12px 8px;
+        }
+        .pos-split-field {
+          display: grid;
+          gap: 4px;
+          min-width: 0;
+        }
+        .pos-split-field > span {
+          font-size: 12px;
+          line-height: 1.3;
+          color: var(--muted, #666C7A);
+        }
         .pos-checkout-cta {
-          height: 46px !important;
-          min-height: 46px !important;
-          border-radius: 10px !important;
+          width: 100%;
+          min-height: 52px !important;
+          border-radius: 12px !important;
           background: var(--brand, #18181B) !important;
           border-color: var(--brand, #18181B) !important;
           color: #FFFFFF !important;
-          font-size: 15px !important;
+          font-size: 16px !important;
           font-weight: 600 !important;
-          font-variant-numeric: tabular-nums;
         }
         .pos-checkout-cta:hover:not(:disabled) {
           background: var(--brand-hover, #27272A) !important;
           border-color: var(--brand-hover, #27272A) !important;
+        }
+        .pos-recents {
+          display: grid;
+          gap: 4px;
+        }
+        .pos-recents-toggle {
+          justify-self: start;
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
         }
         .pos-recent-chevron {
           transition: transform 0.16s ease;
@@ -1138,34 +1818,223 @@ export function PosRegisterView({
         .pos-recent-chevron.is-open {
           transform: rotate(180deg);
         }
+        .pos-recents-list {
+          display: grid;
+        }
         .pos-recent-row {
           width: 100%;
+          min-height: 48px;
           background: transparent;
           border: 0;
-          padding: 10px 6px;
-          border-radius: 7px;
+          border-bottom: 1px solid var(--line-subtle, #EEF0F4);
+          padding: 8px 4px;
           display: flex;
           align-items: center;
           justify-content: space-between;
-          gap: 10px;
-          font-size: 13px;
-          color: #111318;
+          gap: 12px;
+          font-size: 14px;
+          color: var(--ink, #111318);
           text-align: start;
           cursor: pointer;
           font-variant-numeric: tabular-nums;
-          transition: background-color 0.12s ease;
+        }
+        .pos-recent-row:last-child {
+          border-bottom: 0;
         }
         .pos-recent-row:hover {
-          background: #F7F8FA;
+          background: var(--surface-subtle, #F3F4F7);
         }
-        @media (max-width: 1150px) {
+        .pos-recent-no {
+          font-family: ${MONO_FONT};
+          font-size: 13px;
+          color: var(--ink-secondary, #3B3F4A);
+        }
+        .pos-cartbar-spacer {
+          height: 80px;
+        }
+        .pos-cartbar {
+          position: fixed;
+          inset-inline: 16px;
+          bottom: calc(var(--bottom-nav-h, 0px) + env(safe-area-inset-bottom, 0px) + 12px);
+          z-index: 70;
+          display: flex;
+          align-items: center;
+          gap: 12px;
+          min-height: 56px;
+          padding: 0 16px;
+          border: 0;
+          border-radius: 14px;
+          background: var(--brand, #18181B);
+          color: #FFFFFF;
+          font: inherit;
+          font-size: 16px;
+          font-weight: 600;
+          text-align: start;
+          box-shadow: var(--shadow-pill, 0 4px 14px rgba(15, 23, 42, 0.08));
+          cursor: pointer;
+        }
+        .pos-cartbar-count {
+          min-width: 28px;
+          height: 28px;
+          padding-inline: 8px;
+          border-radius: 14px;
+          background: rgba(255, 255, 255, 0.18);
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          font-size: 14px;
+          font-variant-numeric: tabular-nums;
+        }
+        .pos-cartbar-label {
+          flex: 1 1 auto;
+          min-width: 0;
+        }
+        .pos-cartbar-total {
+          font-size: 17px;
+          font-weight: 700;
+          white-space: nowrap;
+          font-variant-numeric: tabular-nums;
+        }
+        .pos-cartpage {
+          position: fixed;
+          inset: 0;
+          z-index: 1200;
+          display: flex;
+          flex-direction: column;
+          background: var(--canvas, #F7F8FA);
+          color: var(--ink, #111318);
+          overscroll-behavior: contain;
+        }
+        .pos-cartpage-head {
+          flex: 0 0 auto;
+          padding: calc(env(safe-area-inset-top, 0px) + 4px) 8px 4px 16px;
+          background: var(--surface, #FFFFFF);
+          border-bottom: 1px solid var(--line, #E4E7EC);
+        }
+        [dir='rtl'] .pos-cartpage-head {
+          padding: calc(env(safe-area-inset-top, 0px) + 4px) 16px 4px 8px;
+        }
+        .pos-cartpage-body {
+          flex: 1 1 auto;
+          min-height: 0;
+          overflow-y: auto;
+          padding: 16px;
+          display: grid;
+          gap: 20px;
+          align-content: start;
+          -webkit-overflow-scrolling: touch;
+        }
+        .pos-cartpage-body .pos-qty-btn {
+          width: 44px !important;
+          height: 44px !important;
+        }
+        .pos-cartpage-body .pos-unit-pill {
+          min-height: 40px;
+        }
+        .pos-cartpage-body .pos-tender-chip {
+          min-height: 48px;
+        }
+        .pos-cartpage-foot {
+          flex: 0 0 auto;
+          display: flex;
+          align-items: center;
+          gap: 16px;
+          padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+          background: var(--surface, #FFFFFF);
+          border-top: 1px solid var(--line, #E4E7EC);
+        }
+        .pos-foot-total {
+          display: grid;
+          gap: 2px;
+          min-width: 0;
+          flex: 0 0 auto;
+        }
+        .pos-foot-total > span {
+          font-size: 13px;
+          line-height: 1.2;
+          color: var(--muted, #666C7A);
+        }
+        .pos-foot-total > strong {
+          font-size: 22px;
+          font-weight: 700;
+          line-height: 1.1;
+          white-space: nowrap;
+          font-variant-numeric: tabular-nums;
+        }
+        .pos-cartpage-foot .pos-checkout-cta {
+          flex: 1 1 auto;
+          width: auto;
+          min-width: 0;
+        }
+        .pos-line-controls .pos-unit-pills {
+          flex-shrink: 0;
+        }
+        @media (min-width: 700px) {
+          .dashboard-grid.pos-layout {
+            grid-template-columns: minmax(0, 1fr) minmax(300px, 340px);
+            gap: 16px;
+          }
           .pos-sticky-col {
-            position: static;
+            position: sticky;
+            top: 84px;
+          }
+        }
+        @media (min-width: 1180px) {
+          .dashboard-grid.pos-layout {
+            grid-template-columns: minmax(0, 1.55fr) minmax(340px, 1fr);
+            gap: 20px;
+          }
+        }
+        @media (min-width: 700px) {
+          .pos-pay-tabs {
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+          }
+          .pos-pay-tabs > button {
+            padding-inline: 2px;
+            font-size: 13px;
+          }
+          .pos-check-pay {
+            padding: 12px 16px 16px;
+          }
+        }
+        @media (min-width: 1280px) {
+          .pos-tender-chips {
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+          }
+          .pos-tender-chip {
+            padding-inline: 4px;
+            font-size: 13px;
+          }
+        }
+        @media (max-width: 1180px), (pointer: coarse) {
+          .pos-qty-btn {
+            width: 44px !important;
+            height: 44px !important;
+          }
+          .pos-unit-pill {
+            min-height: 40px;
+          }
+          .pos-dismiss {
+            width: 44px !important;
+            height: 44px !important;
+            min-width: 44px !important;
+            min-height: 44px !important;
+          }
+          .pos-preset-row,
+          .pos-preset-util {
+            min-height: 44px;
+          }
+          .pos-offline-pill,
+          .pos-scanner-presets > summary,
+          .pos-intro-controls .button.primary.small {
+            height: 44px !important;
+            min-height: 44px !important;
           }
         }
         @media (max-width: 960px) {
           .pos-page-intro {
             display: flex !important;
+            flex-direction: row !important;
             align-items: center !important;
             flex-wrap: wrap;
             gap: 10px 8px;
@@ -1184,22 +2053,39 @@ export function PosRegisterView({
             order: 3;
           }
         }
-        @media (max-width: 780px) {
-          .pos-catalog-grid {
-            grid-template-columns: repeat(2, minmax(0, 1fr));
+        @media (max-width: 699px) {
+          .pos-page-intro {
+            flex-wrap: nowrap;
           }
-        }
-        @media (max-width: 520px) {
-          .pos-catalog-grid {
-            grid-template-columns: 1fr;
+          .pos-intro-primary > h1 {
+            display: none;
           }
-          .pos-pay-tabs {
-            grid-template-columns: repeat(2, minmax(0, 1fr));
+          .pos-scanner-presets {
+            order: 1;
+          }
+          .pos-intro-controls {
+            order: 2;
+            margin-inline-start: auto;
+            flex-wrap: nowrap;
+          }
+          .pos-offline-pill,
+          .pos-scanner-presets > summary {
+            height: 44px !important;
+            min-height: 44px !important;
+          }
+          .pos-intro-controls .button.primary.small {
+            height: 44px !important;
+            min-height: 44px !important;
           }
           .pos-scanner-presets .task-quick-panel {
-            inset-inline-start: auto;
-            inset-inline-end: 0;
-            width: min(308px, calc(100vw - 32px));
+            inset-inline-start: 0;
+            inset-inline-end: auto;
+            width: min(332px, calc(100vw - 32px));
+          }
+          .pos-cats {
+            margin-inline: -16px;
+            padding-inline: 16px;
+            scroll-padding-inline: 16px;
           }
         }
       `}</style>
@@ -1224,9 +2110,7 @@ export function PosRegisterView({
                   className={`pos-preset-row ${item.danger ? 'danger' : ''}`.trim()}
                   onClick={() => handlePresetClick(item)}
                 >
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {item.label}
-                  </span>
+                  <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{item.label}</span>
                   <span dir="ltr" className="pos-preset-code">
                     {item.code.length > 14 ? `${item.code.slice(0, 11)}…` : item.code}
                   </span>
@@ -1346,23 +2230,12 @@ export function PosRegisterView({
             onQueryChange={setCatalogQuery}
           />
 
-          {statusMsg && (
-            <div
-              className={`notice ${statusMsg.tone === 'error' ? 'error' : 'success'}`}
-              style={{
-                margin: 0,
-                borderRadius: 10,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 12,
-              }}
-            >
+          {statusMsg && !cartOpen && (
+            <div className={`notice pos-status ${statusMsg.tone === 'error' ? 'error' : 'success'}`}>
               <span>{statusMsg.text}</span>
               <button
                 type="button"
-                className="icon-button"
-                style={{ width: 26, height: 26, minWidth: 26, minHeight: 26, padding: 0, flexShrink: 0 }}
+                className="icon-button pos-dismiss"
                 onClick={() => setStatusMsg(null)}
                 aria-label={t('common.close')}
               >
@@ -1371,18 +2244,15 @@ export function PosRegisterView({
             </div>
           )}
 
-          <section className="data-panel" aria-label={pt('quickTilesTitle')}>
-          <div className="data-toolbar">
-            <div className="workspace-tabs" role="tablist" aria-label={pt('quickTilesTitle')}>
+          <section className="pos-catalog-panel" aria-label={pt('quickTilesTitle')}>
+            <div className="pos-cats" role="group" aria-label={pt('quickTilesTitle')}>
               {categoryTabs.map((cat) => {
                 const active = tileCategory === cat.id;
                 return (
                   <button
                     key={cat.id}
                     type="button"
-                    role="tab"
-                    aria-selected={active}
-                    aria-current={active ? 'page' : undefined}
+                    aria-pressed={active}
                     className={active ? 'is-active' : ''}
                     onClick={() => setTileCategory(cat.id)}
                   >
@@ -1391,555 +2261,107 @@ export function PosRegisterView({
                 );
               })}
             </div>
-          </div>
 
-          {filteredTiles.length === 0 ? (
-            <EmptyState title={t('common.empty')} subtitle={pt('catalogEmptySub')} />
-          ) : (
-            <div className="pos-catalog-grid">
-              {filteredTiles.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  className="pos-catalog-tile"
-                  onClick={() => addProductToCart(p, { saleUnit: p.unit || 'unit', qty: 1 })}
-                >
-                  <span
-                    style={{
-                      fontSize: 14,
-                      fontWeight: 500,
-                      color: '#111318',
-                      lineHeight: 1.38,
-                    }}
-                  >
-                    {pickLocalized(p, 'name', lang)}
-                  </span>
-
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 8,
-                      width: '100%',
-                      marginTop: 'auto',
-                    }}
-                  >
-                    <span
-                      style={{
-                        fontSize: 12,
-                        color: '#666C7A',
-                        background: '#F3F4F7',
-                        borderRadius: 6,
-                        padding: '2px 8px',
-                        lineHeight: 1.4,
-                        fontVariantNumeric: 'tabular-nums',
-                        whiteSpace: 'nowrap',
-                      }}
+            {filteredTiles.length === 0 ? (
+              <EmptyState title={t('common.empty')} subtitle={pt('catalogEmptySub')} />
+            ) : phone ? (
+              <DataCardList label={pt('quickTilesTitle')}>
+                {filteredTiles.map((p) => {
+                  const inCart = cartQtyByProduct.get(p.id) || 0;
+                  return (
+                    <DataCard
+                      key={p.id}
+                      className="pos-product-card"
+                      title={pickLocalized(p, 'name', lang)}
+                      subtitle={`${formatTrimmedQty(p.stock_qty, lang)} ${t(`pos.unit.${p.unit}`, p.unit)}`}
+                      amount={<bdi dir={dir}>{formatAfn(p.price_afn, lang)}</bdi>}
+                      amountSub={inCart > 0 ? `× ${formatTrimmedQty(inCart, lang)}` : undefined}
+                      onClick={() => addProductToCart(p, { saleUnit: p.unit || 'unit', qty: 1 })}
+                    />
+                  );
+                })}
+              </DataCardList>
+            ) : (
+              <div className="pos-catalog-grid">
+                {filteredTiles.map((p) => {
+                  const inCart = cartQtyByProduct.get(p.id) || 0;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      className={`pos-catalog-tile ${inCart > 0 ? 'has-qty' : ''}`.trim()}
+                      onClick={() => addProductToCart(p, { saleUnit: p.unit || 'unit', qty: 1 })}
                     >
-                      {formatTrimmedQty(p.stock_qty, lang)} {t(`pos.unit.${p.unit}`, p.unit)}
-                    </span>
-
-                    <strong
-                      style={{
-                        fontSize: 15,
-                        fontWeight: 600,
-                        color: '#111318',
-                        fontVariantNumeric: 'tabular-nums',
-                        textAlign: 'end',
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
-                      {formatAfn(p.price_afn, lang)}
-                    </strong>
-                  </div>
-                </button>
-              ))}
-            </div>
-          )}
+                      <span className="pos-tile-name">{pickLocalized(p, 'name', lang)}</span>
+                      {inCart > 0 && (
+                        <span className="pos-tile-badge" dir="ltr">
+                          × {formatTrimmedQty(inCart, lang)}
+                        </span>
+                      )}
+                      <span className="pos-tile-foot">
+                        <span className="pos-tile-stock">
+                          {formatTrimmedQty(p.stock_qty, lang)} {t(`pos.unit.${p.unit}`, p.unit)}
+                        </span>
+                        <strong>
+                          <bdi dir={dir}>{formatAfn(p.price_afn, lang)}</bdi>
+                        </strong>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </section>
         </div>
 
-        {/* Right Column: Minimalist Active Check */}
+        {/* Right Column: active check (tablet/desktop) + recent receipts. Phones use the bottom bar + full-page check. */}
         <div className="pos-sticky-col">
-          <section className="data-panel pos-check-panel" aria-label={pt('currentCheckTitle')}>
-            <div className="pos-check-head">
-              <h2>
-                {pt('currentCheckTitle')}
-                {cart.length > 0 ? ` (${formatTrimmedQty(cart.length, lang)})` : ''}
-              </h2>
-              {cart.length > 0 && (
-                <button
-                  type="button"
-                  className="pos-clear-btn"
-                  onClick={handleClearVoidCart}
-                >
-                  {pt('clearCheckBtn')}
-                </button>
-              )}
-            </div>
-
-            {cart.length === 0 ? (
-              <div
-                style={{
-                  padding: '32px 20px',
-                  textAlign: 'center',
-                  color: '#666C7A',
-                  fontSize: 13.5,
-                }}
-              >
-                <div style={{ fontWeight: 600, color: '#111318', marginBottom: 4 }}>
-                  {pt('cartEmptyTitle')}
-                </div>
-                <div>{pt('cartEmptySub')}</div>
-              </div>
-            ) : (
-              <div style={{ padding: '4px 20px' }}>
-                {cart.map((line, idx) => {
-                  const unitPrice = calcLineUnitPrice(line.product, line.sale_unit);
-                  const lineTotal = Math.round(unitPrice * line.qty * 100) / 100;
-                  const canBlister = Number(line.product.blisters_per_pack || 1) > 1;
-                  const canSeer = line.product.unit === 'kg' || line.sale_unit === 'seer';
-                  const unitChoices = canBlister
-                    ? ['pack', 'blister']
-                    : canSeer
-                      ? ['kg', 'seer']
-                      : null;
-
-                  return (
-                    <div
-                      key={line.lineId}
-                      style={{
-                        padding: '12px 0',
-                        borderBottom: idx === cart.length - 1 ? 0 : '1px solid #EEF0F4',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 10,
-                      }}
-                    >
-                      <div style={{ minWidth: 0, flex: 1, display: 'grid', gap: 4 }}>
-                        <div
-                          style={{
-                            fontSize: 14,
-                            fontWeight: 500,
-                            color: '#111318',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap',
-                          }}
-                        >
-                          {pickLocalized(line.product, 'name', lang)}
-                        </div>
-                        {unitChoices ? (
-                          <div className="pos-unit-pills" role="group" aria-label={pt('colQtyUnit')}>
-                            {unitChoices.map((u) => {
-                              const activeU = line.sale_unit === u;
-                              return (
-                                <button
-                                  key={u}
-                                  type="button"
-                                  className={`pos-unit-pill ${activeU ? 'is-active' : ''}`.trim()}
-                                  aria-pressed={activeU}
-                                  onClick={() =>
-                                    setCart((prev) =>
-                                      prev.map((it) =>
-                                        it.lineId === line.lineId ? { ...it, sale_unit: u } : it
-                                      )
-                                    )
-                                  }
-                                >
-                                  {t(`pos.unit.${u}`, u)}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        ) : null}
-                      </div>
-
-                      <div
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 6,
-                          flexShrink: 0,
-                          fontVariantNumeric: 'tabular-nums',
-                        }}
-                      >
-                        <button
-                          type="button"
-                          className="pos-qty-btn"
-                          aria-label={t('common.decrease')}
-                          onClick={() => handleStepCartLine(line, -1)}
-                        >
-                          −
-                        </button>
-                        <span
-                          dir="ltr"
-                          style={{
-                            minWidth: 24,
-                            textAlign: 'center',
-                            fontSize: 13.5,
-                            fontWeight: 600,
-                            color: '#111318',
-                          }}
-                        >
-                          {formatTrimmedQty(line.qty, lang)}
-                        </span>
-                        <button
-                          type="button"
-                          className="pos-qty-btn"
-                          aria-label={t('common.increase')}
-                          onClick={() => handleStepCartLine(line, 1)}
-                        >
-                          +
-                        </button>
-                        <strong
-                          className="number-value"
-                          style={{
-                            minWidth: 70,
-                            textAlign: 'end',
-                            fontSize: 14,
-                            fontWeight: 600,
-                            color: '#111318',
-                          }}
-                        >
-                          {formatAfn(lineTotal, lang)}
-                        </strong>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* Single Clear Total Row (hidden on empty check to avoid 0 ؋ clutter) */}
-            {cart.length > 0 && (
-              <div
-                style={{
-                  padding: '16px 20px',
-                  borderTop: '1px solid #EEF0F4',
-                  display: 'flex',
-                  alignItems: 'baseline',
-                  justifyContent: 'space-between',
-                  gap: 12,
-                  fontVariantNumeric: 'tabular-nums',
-                }}
-              >
-                <span style={{ fontWeight: 600, color: '#111318', fontSize: 15 }}>
-                  {pt('totalDue')}
-                </span>
-                <strong
-                  style={{
-                    fontSize: 24,
-                    fontWeight: 700,
-                    color: '#111318',
-                    letterSpacing: '-0.02em',
-                    lineHeight: 1.15,
-                    fontVariantNumeric: 'tabular-nums',
-                  }}
-                >
-                  <bdi dir={dir}>{formatAfn(subtotalAfn, lang)}</bdi>
-                </strong>
-              </div>
-            )}
-
-            {/* Sleek 4-Segment Payment Choice + Tactile Tender Chips + 46px Carbon CTA */}
-            <div
-              style={{
-                padding: '16px 20px 20px',
-                borderTop: '1px solid #EEF0F4',
-                display: 'grid',
-                gap: 12,
-              }}
-            >
-              <div
-                className="workspace-tabs pos-pay-tabs"
-                role="tablist"
-                aria-label={pt('payMethodLabel')}
-              >
-                {paymentTabs.map((m) => {
-                  const active = payMode === m.id;
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      aria-current={active ? 'page' : undefined}
-                      className={active ? 'is-active' : ''}
-                      onClick={() => setPayMode(m.id)}
-                    >
-                      {m.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Cash AFN: 4 tactile tender chips + always-accessible custom cash & live change when cart has items */}
-              {payMode === 'cash_afn' && (
-                <div style={{ display: 'grid', gap: 8 }}>
-                  <div
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-                      gap: 6,
-                    }}
-                  >
-                    <button
-                      type="button"
-                      disabled={cart.length === 0}
-                      className={`pos-tender-chip ${cart.length > 0 && isExactSelected ? 'is-active' : ''}`.trim()}
-                      onClick={() => {
-                        setShowCustomCashInput(false);
-                        setCashAfnInput(subtotalAfn > 0 ? String(subtotalAfn) : '');
-                      }}
-                    >
-                      {t('express.exactCash')}
-                    </button>
-                    {[100, 500, 1000].map((bill) => {
-                      const activeBill = cart.length > 0 && cashAfnInput !== '' && cashNum === bill;
-                      return (
-                        <button
-                          key={bill}
-                          type="button"
-                          disabled={cart.length === 0}
-                          className={`pos-tender-chip ${activeBill ? 'is-active' : ''}`.trim()}
-                          onClick={() => {
-                            setShowCustomCashInput(false);
-                            setCashAfnInput(String(bill));
-                          }}
-                        >
-                          <bdi dir={dir}>{formatAfn(bill, lang)}</bdi>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {cart.length > 0 && (
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 10,
-                        flexWrap: 'wrap',
-                      }}
-                    >
-                      {showCustomCashInput ? (
-                        <div className="field" style={{ flex: '1 1 130px', margin: 0 }}>
-                          <input
-                            type="text"
-                            dir="ltr"
-                            autoFocus
-                            style={{ minHeight: 36, fontVariantNumeric: 'tabular-nums' }}
-                            value={cashAfnInput}
-                            onChange={(e) => setCashAfnInput(e.target.value)}
-                            placeholder={formatAfn(subtotalAfn, lang)}
-                          />
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          className="text-button"
-                          style={{ fontSize: 12.5, color: '#666C7A' }}
-                          onClick={() => setShowCustomCashInput(true)}
-                        >
-                          {pt('cashCustomBtn')}
-                        </button>
-                      )}
-
-                      {subtotalAfn > 0 && changeAfn > 0 && (
-                        <div
-                          style={{
-                            fontSize: 13.5,
-                            color: '#666C7A',
-                            fontVariantNumeric: 'tabular-nums',
-                            whiteSpace: 'nowrap',
-                          }}
-                        >
-                          {t('pos.change')}:{' '}
-                          <strong style={{ color: '#111318' }}>
-                            <bdi dir={dir}>{formatAfn(changeAfn, lang)}</bdi>
-                          </strong>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* QR-код (HesabPay) */}
-              {payMode === 'hesabpay' && (
-                <div
-                  style={{
-                    padding: '10px 12px',
-                    borderRadius: 9,
-                    border: '1px solid #E4E7EC',
-                    background: '#F7F8FA',
-                    fontSize: 13,
-                    color: '#666C7A',
-                  }}
-                >
-                  {hesabpayCustomerQr ? (
-                    <span style={{ color: 'var(--cobalt, #2563EB)', fontWeight: 600 }}>
-                      {pt('hesabCardScanned')}{' '}
-                      <bdi dir="ltr" style={{ fontFamily: MONO_FONT }}>
-                        {hesabpayCustomerQr.phone}
-                      </bdi>
-                    </span>
-                  ) : (
-                    <span>{pt('hesabShortHint')}</span>
-                  )}
-                </div>
-              )}
-
-              {/* В долг (Nasiya): Custom 2026 DropdownSelect */}
-              {payMode === 'nasiya' && (
-                <div className="field" style={{ gap: 6, margin: 0 }}>
-                  <DropdownSelect
-                    value={selectedNasiyaId}
-                    onChange={handleNasiyaChange}
-                    onValueChange={handleNasiyaChange}
-                    options={nasiyaOptions}
-                    placeholder={`— ${t('pos.nasiyaSelect')} —`}
-                    ariaLabel={t('pos.nasiyaSelect')}
-                  />
-                  {selectedNasiya && (
-                    <div
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        gap: 8,
-                        fontSize: 12,
-                        color: '#666C7A',
-                        fontVariantNumeric: 'tabular-nums',
-                        paddingInline: 2,
-                      }}
-                    >
-                      <span>
-                        {pt('debtLabel')}:{' '}
-                        <strong style={{ color: '#111318' }}>
-                          {formatAfn(selectedNasiya.balance_afn, lang)}
-                        </strong>
-                      </span>
-                      <span>
-                        {pt('limitLabel')}:{' '}
-                        <strong style={{ color: '#111318' }}>
-                          {formatAfn(selectedNasiya.credit_limit_afn, lang)}
-                        </strong>
-                      </span>
-                    </div>
-                  )}
-                  {nasiyaExceeded && (
-                    <div className="notice error" style={{ margin: 0 }}>
-                      {pt('nasiyaLimitError')}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Разделить (Split) */}
-              {payMode === 'split' && (
-                <div style={{ display: 'grid', gap: 8 }}>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
-                    <div className="field" style={{ margin: 0 }}>
-                      <input
-                        type="text"
-                        dir="ltr"
-                        style={{ minHeight: 38, fontVariantNumeric: 'tabular-nums' }}
-                        value={cashAfnInput}
-                        onChange={(e) => setCashAfnInput(e.target.value)}
-                        placeholder={pt('splitCashAfn')}
-                      />
-                    </div>
-                    <div className="field" style={{ margin: 0 }}>
-                      <input
-                        type="text"
-                        dir="ltr"
-                        style={{ minHeight: 38, fontVariantNumeric: 'tabular-nums' }}
-                        value={hesabpayInput}
-                        onChange={(e) => setHesabpayInput(e.target.value)}
-                        placeholder={pt('splitHesab')}
-                      />
-                    </div>
-                    <div className="field" style={{ margin: 0 }}>
-                      <input
-                        type="text"
-                        dir="ltr"
-                        style={{ minHeight: 38, fontVariantNumeric: 'tabular-nums' }}
-                        value={cashUsdInput}
-                        onChange={(e) => setCashUsdInput(e.target.value)}
-                        placeholder={pt('splitUsdPh')}
-                      />
-                    </div>
-                    <div className="field" style={{ margin: 0 }}>
-                      <input
-                        type="text"
-                        dir="ltr"
-                        style={{ minHeight: 38, fontVariantNumeric: 'tabular-nums' }}
-                        value={nasiyaInput}
-                        onChange={(e) => setNasiyaInput(e.target.value)}
-                        placeholder={pt('splitNasiya')}
-                      />
-                    </div>
-                  </div>
-
-                  {showSplitNasiyaSelect && (
-                    <div className="field" style={{ gap: 6, margin: 0 }}>
-                      <DropdownSelect
-                        value={selectedNasiyaId}
-                        onChange={handleNasiyaChange}
-                        onValueChange={handleNasiyaChange}
-                        options={nasiyaOptions}
-                        placeholder={`— ${t('pos.nasiyaSelect')} —`}
-                        ariaLabel={t('pos.nasiyaSelect')}
-                      />
-                      {nasiyaExceeded && (
-                        <div className="notice error" style={{ margin: 0 }}>
-                          {pt('nasiyaLimitError')}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <button
-                type="button"
-                className="button primary wide pos-checkout-cta"
-                onClick={handleCheckout}
-                disabled={!cart.length || submitting || nasiyaExceeded}
-              >
-                {cart.length > 0 ? (
-                  <>
-                    <span>{pt('checkoutBtnLabel')}</span>{' '}
-                    <bdi dir={dir}>{formatAfn(subtotalAfn, lang)}</bdi>
-                  </>
-                ) : (
-                  pt('checkoutBtnLabel')
+          {!phone && (
+            <section className="pos-check-panel" aria-label={pt('currentCheckTitle')}>
+              <div className="pos-check-head">
+                <h2>
+                  {pt('currentCheckTitle')}
+                  {cart.length > 0 ? ` (${formatTrimmedQty(cart.length, lang)})` : ''}
+                </h2>
+                {cart.length > 0 && (
+                  <button type="button" className="pos-text-btn" onClick={handleClearVoidCart}>
+                    {pt('clearCheckBtn')}
+                  </button>
                 )}
-              </button>
-            </div>
-          </section>
+              </div>
 
-          {/* Quiet Link/Toggle for Recent Receipts */}
+              {cart.length === 0 ? (
+                <div className="pos-check-empty">
+                  <strong>{pt('cartEmptyTitle')}</strong>
+                  <span>{pt('cartEmptySub')}</span>
+                </div>
+              ) : (
+                <div className="pos-lines">{cart.map(renderLine)}</div>
+              )}
+
+              {cart.length > 0 && (
+                <div className="pos-check-total">
+                  <span>{pt('totalDue')}</span>
+                  <strong>
+                    <bdi dir={dir}>{formatAfn(subtotalAfn, lang)}</bdi>
+                  </strong>
+                </div>
+              )}
+
+              <div className="pos-check-pay">
+                {renderTender()}
+                {chargeButton}
+              </div>
+            </section>
+          )}
+
           {recentReceipts.length > 0 && (
-            <div style={{ display: 'grid', gap: 8 }}>
+            <div className="pos-recents">
               <button
                 type="button"
-                className="text-button"
+                className="pos-text-btn pos-recents-toggle"
                 aria-expanded={recentOpen}
                 onClick={() => setRecentOpen((v) => !v)}
-                style={{
-                  justifySelf: 'start',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  fontSize: 13,
-                  color: '#666C7A',
-                  paddingInline: 4,
-                }}
               >
                 <span>
                   {pt('recentReceiptsShort')} ({formatTrimmedQty(recentReceipts.length, lang)})
@@ -1948,8 +2370,8 @@ export function PosRegisterView({
               </button>
 
               {recentOpen && (
-                <div className="data-panel" style={{ padding: '6px 10px' }}>
-                  {recentReceipts.map((r, idx) => (
+                <div className="pos-recents-list">
+                  {recentReceipts.map((r) => (
                     <button
                       key={r.id || r.client_receipt_uuid}
                       type="button"
@@ -1958,25 +2380,11 @@ export function PosRegisterView({
                         setLastReceipt(r);
                         setReceiptModalOpen(true);
                       }}
-                      style={{
-                        borderBottom: idx === recentReceipts.length - 1 ? 0 : '1px solid #EEF0F4',
-                      }}
                     >
-                      <span
-                        dir="ltr"
-                        className="small-id"
-                        style={{
-                          fontFamily: MONO_FONT,
-                          fontSize: 12,
-                          background: '#F3F4F7',
-                          color: '#3B3F4A',
-                          padding: '2px 7px',
-                          borderRadius: 5,
-                        }}
-                      >
+                      <span dir="ltr" className="pos-recent-no">
                         {r.receipt_no}
                       </span>
-                      <strong className="number-value" style={{ color: '#111318' }}>
+                      <strong className="number-value">
                         <bdi dir={dir}>{formatAfn(r.total_afn, lang)}</bdi>
                       </strong>
                     </button>
@@ -1986,7 +2394,76 @@ export function PosRegisterView({
             </div>
           )}
         </div>
+
+        {phone && cart.length > 0 && !cartOpen && (
+          <>
+            <div className="pos-cartbar-spacer" aria-hidden="true" />
+            <button type="button" className="pos-cartbar" onClick={openCart}>
+              <span className="pos-cartbar-count" dir="ltr">
+                {formatTrimmedQty(cart.length, lang)}
+              </span>
+              <span className="pos-cartbar-label">{pt('currentCheckTitle')}</span>
+              <strong className="pos-cartbar-total">
+                <bdi dir={dir}>{formatAfn(subtotalAfn, lang)}</bdi>
+              </strong>
+              <ChevronUpIcon />
+            </button>
+          </>
+        )}
       </div>
+
+      {phone &&
+        cartOpen &&
+        createPortal(
+          <div
+            className="pos-cartpage"
+            dir={dir}
+            role="dialog"
+            aria-modal="true"
+            aria-label={pt('currentCheckTitle')}
+          >
+            <div className="pos-cartpage-head">
+              <PageHeader
+                title={pt('currentCheckTitle')}
+                meta={formatTrimmedQty(cart.length, lang)}
+                actions={
+                  <>
+                    <button type="button" className="pos-text-btn" onClick={handleClearVoidCart}>
+                      {pt('clearCheckBtn')}
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-button pos-dismiss"
+                      onClick={closeCart}
+                      aria-label={t('common.close')}
+                    >
+                      <CloseIcon />
+                    </button>
+                  </>
+                }
+              />
+            </div>
+            <div className="pos-cartpage-body">
+              {statusMsg && statusMsg.tone === 'error' && (
+                <div className="notice pos-status error">
+                  <span>{statusMsg.text}</span>
+                </div>
+              )}
+              <DataCardList label={pt('currentCheckTitle')}>{cart.map(renderLine)}</DataCardList>
+              {renderTender()}
+            </div>
+            <div className="pos-cartpage-foot">
+              <div className="pos-foot-total">
+                <span>{pt('totalDue')}</span>
+                <strong>
+                  <bdi dir={dir}>{formatAfn(subtotalAfn, lang)}</bdi>
+                </strong>
+              </div>
+              {chargeButton}
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* AFDA EXPIRED MEDICINE HARD BLOCK MODAL */}
       <Modal
@@ -2067,16 +2544,7 @@ export function PosRegisterView({
       >
         <form id={quickSkuFormId} onSubmit={handleQuickSkuSubmit} style={{ display: 'grid', gap: 14 }}>
           {quickSkuModal?.master ? (
-            <div
-              style={{
-                padding: 14,
-                borderRadius: 10,
-                border: '1px solid #E4E7EC',
-                background: '#F7F8FA',
-                display: 'grid',
-                gap: 6,
-              }}
-            >
+            <div style={{ display: 'grid', gap: 6 }}>
               <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
                 <Badge tone="saffron">{pt('kabulCatalogBadge')}</Badge>
                 <Badge tone="neutral">{quickSkuModal.master.origin_country}</Badge>
@@ -2093,6 +2561,7 @@ export function PosRegisterView({
               <span>{pt('newItemName')}</span>
               <input
                 type="text"
+                style={{ fontSize: 16 }}
                 value={quickSkuName}
                 onChange={(e) => setQuickSkuName(e.target.value)}
                 placeholder={pt('newItemPh')}
@@ -2106,7 +2575,9 @@ export function PosRegisterView({
             <input
               ref={quickPriceInputRef}
               type="text"
+              inputMode="decimal"
               dir="ltr"
+              style={{ fontSize: 16 }}
               value={quickSkuPrice}
               onChange={(e) => setQuickSkuPrice(e.target.value)}
               placeholder={pt('quickPricePh')}

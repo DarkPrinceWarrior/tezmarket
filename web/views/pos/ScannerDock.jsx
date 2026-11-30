@@ -235,12 +235,12 @@ export function ScannerDock({
           display: flex !important;
           align-items: center;
           gap: 10px;
-          height: 46px !important;
-          min-height: 46px !important;
-          padding-inline: 14px;
+          height: 48px !important;
+          min-height: 48px !important;
+          padding-inline: 14px 6px;
           border-radius: 10px !important;
-          border: 1px solid #DFE3EA !important;
-          background: #FFFFFF !important;
+          border: 1px solid var(--line, #E4E7EC) !important;
+          background: var(--surface, #FFFFFF) !important;
           box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
           transition: border-color 0.15s ease, box-shadow 0.15s ease;
         }
@@ -255,27 +255,33 @@ export function ScannerDock({
           background: transparent !important;
           padding: 0 !important;
         }
+        .pos-scanner-bar input {
+          text-overflow: ellipsis;
+        }
         .pos-scanner-clear {
-          width: 24px !important;
-          height: 24px !important;
-          min-width: 24px !important;
-          min-height: 24px !important;
+          width: 44px !important;
+          height: 44px !important;
+          min-width: 44px !important;
+          min-height: 44px !important;
           padding: 0 !important;
-          border-radius: 6px !important;
-          background: #F3F4F7 !important;
+          border-radius: 8px !important;
+          background: transparent !important;
           border: 0 !important;
           color: var(--muted, #666C7A) !important;
-          font-size: 14px;
+          font-size: 20px;
           line-height: 1;
           flex-shrink: 0;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
         }
         .pos-scanner-clear:hover {
-          background: #E4E7EC !important;
+          background: var(--surface-subtle, #F3F4F7) !important;
           color: var(--ink, #111318) !important;
         }
         .pos-scanner-submit {
-          height: 46px !important;
-          min-height: 46px !important;
+          height: 48px !important;
+          min-height: 48px !important;
           padding-inline: 20px !important;
           border-radius: 10px !important;
           background: var(--brand, #18181B) !important;
@@ -290,10 +296,28 @@ export function ScannerDock({
           background: var(--brand-hover, #27272A) !important;
           border-color: var(--brand-hover, #27272A) !important;
         }
+        .pos-scanner-submit-icon {
+          display: none;
+        }
         @media (max-width: 520px) {
+          .pos-scanner-form {
+            gap: 8px;
+          }
           .pos-scanner-submit {
             padding-inline: 14px !important;
-            font-size: 13.5px !important;
+            font-size: 14px !important;
+          }
+        }
+        @media (max-width: 1180px) {
+          .pos-scanner-submit {
+            width: 48px;
+            padding-inline: 0 !important;
+          }
+          .pos-scanner-submit-label {
+            display: none;
+          }
+          .pos-scanner-submit-icon {
+            display: inline-flex;
           }
         }
       `}</style>
@@ -323,7 +347,7 @@ export function ScannerDock({
               width: '100%',
               minWidth: 0,
               height: '100%',
-              fontSize: 14,
+              fontSize: 16,
               color: 'var(--ink, #111318)',
               textAlign: isDigitInput ? 'left' : undefined,
               fontFamily: isDigitInput
@@ -348,8 +372,22 @@ export function ScannerDock({
           type="submit"
           className="button primary pos-scanner-submit"
           disabled={scanning}
+          aria-label={pt('scanActionBtn')}
         >
-          {pt('scanActionBtn')}
+          <span className="pos-scanner-submit-label">{pt('scanActionBtn')}</span>
+          <svg
+            className="pos-scanner-submit-icon"
+            width="20"
+            height="20"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.65"
+            aria-hidden="true"
+          >
+            <circle cx="7" cy="7" r="4.5" />
+            <path d="m10.5 10.5 3 3" strokeLinecap="round" />
+          </svg>
         </button>
       </form>
 
@@ -373,15 +411,7 @@ export function ScannerDock({
           <span>{alertMessage}</span>
           <button
             type="button"
-            className="icon-button"
-            style={{
-              width: 26,
-              height: 26,
-              minWidth: 26,
-              minHeight: 26,
-              padding: 0,
-              flexShrink: 0,
-            }}
+            className="icon-button pos-dismiss"
             onClick={() => setDismissedAlert(true)}
             aria-label={t('common.close')}
           >

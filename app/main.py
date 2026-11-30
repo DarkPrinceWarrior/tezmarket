@@ -1174,6 +1174,8 @@ def spa_fallback(full_path: str):
     if DIST_DIR.exists():
         candidate = (DIST_DIR / full_path).resolve()
         if full_path and candidate.is_file() and str(candidate).startswith(str(DIST_DIR.resolve())):
+            if candidate.suffix == ".webmanifest":
+                return FileResponse(candidate, media_type="application/manifest+json")
             return FileResponse(candidate)
         index = DIST_DIR / "index.html"
         if index.exists():
