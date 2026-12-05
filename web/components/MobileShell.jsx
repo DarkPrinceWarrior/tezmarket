@@ -58,19 +58,6 @@ export function NavIcon({ id, size = 22 }) {
           <path d="M8 9h8M8 13h8M8 17h5" />
         </svg>
       );
-    case 'sun':
-      return (
-        <svg {...svgProps}>
-          <circle cx="12" cy="12" r="4" />
-          <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
-        </svg>
-      );
-    case 'moon':
-      return (
-        <svg {...svgProps}>
-          <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
-        </svg>
-      );
     case 'pos:nasiya':
       return (
         <svg {...svgProps}>
@@ -291,8 +278,6 @@ export function ProfilePage({
   t,
   lang,
   setLang,
-  theme = 'light',
-  setTheme,
   isGuest,
   displayName,
   roleLabel,
@@ -313,10 +298,6 @@ export function ProfilePage({
   onUssd,
 }) {
   const langOptions = LANGUAGES.map((l) => ({ value: l.code, label: l.label }));
-  const themeOptions = [
-    { value: 'light', label: ts('themeLight') },
-    { value: 'dark', label: ts('themeDark') },
-  ];
 
   const personaList = (
     <div className="m-group" role="listbox" aria-label={t('auth.persona')}>
@@ -392,13 +373,6 @@ export function ProfilePage({
         <h3>{ts('language')}</h3>
         <Segmented options={langOptions} value={lang} onChange={setLang} ariaLabel={t('auth.language')} className="m-lang" />
       </div>
-
-      {typeof setTheme === 'function' && (
-        <div className="m-section">
-          <h3>{ts('themeLabel')}</h3>
-          <Segmented options={themeOptions} value={theme} onChange={setTheme} ariaLabel={ts('themeLabel')} />
-        </div>
-      )}
 
       {onOpenRegister && (
         <button

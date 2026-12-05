@@ -174,21 +174,7 @@ export default function App() {
     return LANGUAGES.some((l) => l.code === saved) ? saved : 'ru';
   });
 
-  const [theme, setThemeState] = useState(() => {
-    const saved = readPref('tez_theme', 'light');
-    return saved === 'dark' ? 'dark' : 'light';
-  });
   const [registerOpen, setRegisterOpen] = useState(false);
-
-  const setTheme = useCallback((next) => {
-    const valid = next === 'dark' ? 'dark' : 'light';
-    setThemeState(valid);
-    writePref('tez_theme', valid);
-  }, []);
-
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-  }, [theme]);
 
   const [mobileFrame, setMobileFrameState] = useState(() => {
     return readPref(PREF_FRAME_KEY, 'false') === 'true';
@@ -855,8 +841,6 @@ export default function App() {
         t={t}
         lang={lang}
         setLang={setLang}
-        theme={theme}
-        setTheme={setTheme}
         isGuest={isGuest}
         displayName={displayName}
         roleLabel={roleLabel}
@@ -1196,18 +1180,6 @@ export default function App() {
                 );
               })}
             </div>
-
-            <button
-              type="button"
-              className="icon-button"
-              onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-              aria-label={ts('themeLabel')}
-              title={theme === 'dark' ? ts('themeLight') : ts('themeDark')}
-              style={{ width: 36, height: 36, minHeight: 36 }}
-              data-testid="topbar-theme-toggle"
-            >
-              <NavIcon id={theme === 'dark' ? 'sun' : 'moon'} size={17} />
-            </button>
 
             {bellProps && (
               <button

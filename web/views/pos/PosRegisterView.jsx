@@ -1479,9 +1479,6 @@ export function PosRegisterView({
           background: var(--brand, #0E0F12);
           color: #FFFFFF;
         }
-        [data-theme="dark"] .pos-mult-btn.is-active {
-          color: #0B0C0E;
-        }
         .pos-cats {
           display: flex;
           gap: 6px;
@@ -1513,9 +1510,6 @@ export function PosRegisterView({
           border-color: var(--brand, #0E0F12);
           color: #FFFFFF;
           font-weight: 600;
-        }
-        [data-theme="dark"] .pos-cats > button.is-active {
-          color: #0B0C0E;
         }
         .pos-catalog-grid {
           display: grid;
