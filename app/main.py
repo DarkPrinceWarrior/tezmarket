@@ -184,6 +184,19 @@ def _forbid_roles(user: dict, *blocked_roles: str):
         raise HTTPException(403, "Недостаточно прав для этого действия")
 
 
+def _scoped_store_id(user: dict) -> int | None:
+    """Return the user's mandatory store_id for single-store roles (owner, cashier, pharmacist, courier).
+    Platform-wide roles (operator, agent) and shoppers (customer, guest) return None.
+    """
+    if (
+        user.get("authenticated")
+        and user.get("role") in ("owner", "cashier", "pharmacist", "courier")
+        and user.get("store_id")
+    ):
+        return int(user["store_id"])
+    return None
+
+
 class LoginBody(BaseModel):
     email: str
     password: str = ""
@@ -570,7 +583,9 @@ def auth_me(user: OptionalUser):
 @app.get("/api/bootstrap")
 def bootstrap(db: DB, user: OptionalUser, store_id: int = 1, lite: int = 0):
     role = user.get("role", "guest")
-    store = record(db, "SELECT * FROM stores WHERE id=?", (store_id,))
+    scoped_sid = _scoped_store_id(user)
+    effective_sid = scoped_sid or store_id
+    store = record(db, "SELECT * FROM stores WHERE id=?", (effective_sid,))
     if not store:
         store = record(db, "SELECT * FROM stores ORDER BY id LIMIT 1")
     active_sid = store["id"]
@@ -618,7 +633,7 @@ def bootstrap(db: DB, user: OptionalUser, store_id: int = 1, lite: int = 0):
             media_type="application/json",
         )
 
-    stores_list = records(db, "SELECT * FROM stores ORDER BY id")
+    stores_list = [store] if scoped_sid else records(db, "SELECT * FROM stores ORDER BY id")
     nahias_raw = records(db, "SELECT * FROM nahias ORDER BY id")
     nahias = [{**n, "landmarks": json.loads(n["landmarks_json"])} for n in nahias_raw]
     prods_raw = records(
@@ -668,8 +683,11 @@ def express_catalog(
     lite: int = 0,
 ):
     role = user.get("role", "guest")
+    scoped_sid = _scoped_store_id(user)
     resolved_store = None
-    if store_id:
+    if scoped_sid:
+        resolved_store = record(db, "SELECT * FROM stores WHERE id=?", (scoped_sid,))
+    elif store_id:
         resolved_store = record(db, "SELECT * FROM stores WHERE id=?", (store_id,))
     elif nahia:
         n = record(db, "SELECT * FROM nahias WHERE slug=?", (nahia,))
@@ -720,12 +738,14 @@ def express_create_order(body: ExpressOrderBody, db: DB, user: OptionalUser):
 
 
 @app.get("/api/express/orders")
-def express_list_orders(db: DB, store_id: int | None = None, status: str = ""):
+def express_list_orders(db: DB, user: OptionalUser, store_id: int | None = None, status: str = ""):
+    scoped_sid = _scoped_store_id(user)
+    effective_sid = scoped_sid or store_id
     sql = "SELECT * FROM express_orders WHERE 1=1"
     args: list[Any] = []
-    if store_id:
+    if effective_sid:
         sql += " AND store_id=?"
-        args.append(store_id)
+        args.append(effective_sid)
     if status:
         sql += " AND status=?"
         args.append(status)
@@ -774,7 +794,8 @@ def express_ussd(body: UssdBody, db: DB):
 @app.get("/api/pos/products")
 def pos_products(db: DB, user: OptionalUser, store_id: int = 1):
     role = user.get("role", "guest")
-    rows = records(db, "SELECT * FROM products WHERE store_id=? AND active=1 ORDER BY id", (store_id,))
+    effective_sid = _scoped_store_id(user) or store_id
+    rows = records(db, "SELECT * FROM products WHERE store_id=? AND active=1 ORDER BY id", (effective_sid,))
     return {"products": [svc.sanitize_product(r, role) for r in rows]}
 
 
@@ -782,7 +803,8 @@ def pos_products(db: DB, user: OptionalUser, store_id: int = 1):
 def pos_product_create(body: ProductCreateBody, db: DB, user: OptionalUser):
     _forbid_roles(user, "customer", "courier")
     role = user.get("role", "guest")
-    store = record(db, "SELECT * FROM stores WHERE id=?", (body.store_id,))
+    target_sid = _scoped_store_id(user) or body.store_id
+    store = record(db, "SELECT * FROM stores WHERE id=?", (target_sid,))
     if not store:
         raise HTTPException(404, "Торговая точка не найдена")
     name_ru = body.name_ru.strip()
@@ -793,8 +815,8 @@ def pos_product_create(body: ProductCreateBody, db: DB, user: OptionalUser):
 
     barcode = normalize_digits((body.barcode or "").strip())
     if not barcode:
-        barcode = f"20{body.store_id:02d}{int(time.time() * 10) % 1000000000:09d}"
-    sku = f"S{body.store_id}-P-{barcode[-6:]}"
+        barcode = f"20{target_sid:02d}{int(time.time() * 10) % 1000000000:09d}"
+    sku = f"S{target_sid}-P-{barcode[-6:]}"
     valid_cats = {
         "general", "bakery", "hot_food", "grocery", "fruits", "dairy_meat",
         "pharmacy", "beverages", "household", "hardware", "electronics",
@@ -818,7 +840,7 @@ def pos_product_create(body: ProductCreateBody, db: DB, user: OptionalUser):
                 halal_certified, image_url, stock_qty, min_stock_qty, is_featured, active
             ) VALUES(?,?,?,?,?,?,?,?,?,?,?,1,?,1,'/media/tea.jpg',?,?,0,1)""",
             (
-                body.store_id, sku, barcode, name_ru, name_fa, name_ps, name_en, category,
+                target_sid, sku, barcode, name_ru, name_fa, name_ps, name_en, category,
                 float(body.price_afn), wholesale_usd, unit, (body.inn_generic or "").strip(),
                 stock_qty, min_stock_qty,
             ),
@@ -831,7 +853,7 @@ def pos_product_create(body: ProductCreateBody, db: DB, user: OptionalUser):
                 """INSERT INTO medicine_batches(
                     store_id, product_id, gtin, batch_no, expiry_date, gs1_code, qty_packs, is_expired_flag
                 ) VALUES(?,?,?,?,?,?,?,0)""",
-                (body.store_id, pid, f"0{barcode}", batch_no, exp_date, f"010{barcode}10{batch_no}", stock_qty),
+                (target_sid, pid, f"0{barcode}", batch_no, exp_date, f"010{barcode}10{batch_no}", stock_qty),
             )
         created = record(db, "SELECT * FROM products WHERE id=?", (pid,))
     return {"product": svc.sanitize_product(created, role)}
@@ -906,10 +928,11 @@ def _compute_low_stock(db: sqlite3.Connection, store_id: int, role: str = "opera
 @app.get("/api/pos/reorder")
 def pos_reorder_list(db: DB, user: OptionalUser, store_id: int = 1):
     role = user.get("role", "guest")
-    store = record(db, "SELECT * FROM stores WHERE id=?", (store_id,))
+    effective_sid = _scoped_store_id(user) or store_id
+    store = record(db, "SELECT * FROM stores WHERE id=?", (effective_sid,))
     if not store:
         raise HTTPException(404, "Торговая точка не найдена")
-    low_items, all_prods = _compute_low_stock(db, store_id, role)
+    low_items, all_prods = _compute_low_stock(db, effective_sid, role)
     return {
         "store": store,
         "low_stock_count": len(low_items),
@@ -921,12 +944,13 @@ def pos_reorder_list(db: DB, user: OptionalUser, store_id: int = 1):
 @app.post("/api/pos/reorder/export.xlsx")
 def pos_reorder_export_xlsx(body: ReorderExportBody, db: DB, user: OptionalUser):
     _forbid_roles(user, "customer", "courier")
-    store = record(db, "SELECT * FROM stores WHERE id=?", (body.store_id,))
+    effective_sid = _scoped_store_id(user) or body.store_id
+    store = record(db, "SELECT * FROM stores WHERE id=?", (effective_sid,))
     if not store:
         raise HTTPException(404, "Торговая точка не найдена")
     items = body.items
     if not items:
-        low_items, _ = _compute_low_stock(db, body.store_id, user.get("role", "operator"))
+        low_items, _ = _compute_low_stock(db, effective_sid, user.get("role", "operator"))
         items = [
             {
                 "sku": p["sku"],
@@ -941,7 +965,7 @@ def pos_reorder_export_xlsx(body: ReorderExportBody, db: DB, user: OptionalUser)
             for p in low_items
         ]
     stream = build_reorder_xlsx(store, items, lang=body.lang)
-    filename = f"tezmarket_order_store{body.store_id}_{now_kabul().strftime('%Y%m%d')}.xlsx"
+    filename = f"tezmarket_order_store{effective_sid}_{now_kabul().strftime('%Y%m%d')}.xlsx"
     return StreamingResponse(
         stream,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -961,11 +985,12 @@ def get_uploaded_file(filename: str):
 
 
 @app.get("/api/pos/receipts")
-def pos_receipts(db: DB, store_id: int = 1, limit: int = 30):
+def pos_receipts(db: DB, user: OptionalUser, store_id: int = 1, limit: int = 30):
+    effective_sid = _scoped_store_id(user) or store_id
     rows = records(
         db,
         "SELECT * FROM receipts WHERE store_id=? ORDER BY seq_no DESC LIMIT ?",
-        (store_id, limit),
+        (effective_sid, limit),
     )
     return {"receipts": [{**r, "items": json.loads(r["items_json"])} for r in rows]}
 
@@ -1090,7 +1115,8 @@ def pos_bake_batch(body: BakeBatchBody, db: DB, user: OptionalUser):
 
 
 @app.get("/api/pos/pharmacy/fefo")
-def pos_pharmacy_fefo(db: DB, store_id: int = 3):
+def pos_pharmacy_fefo(db: DB, user: OptionalUser, store_id: int = 3):
+    effective_sid = _scoped_store_id(user) or store_id
     today_date = now_kabul().date()
     rows = records(
         db,
@@ -1100,7 +1126,7 @@ def pos_pharmacy_fefo(db: DB, store_id: int = 3):
            JOIN products p ON p.id = mb.product_id
            WHERE mb.store_id=? AND mb.qty_packs > 0
            ORDER BY mb.expiry_date ASC, mb.id ASC""",
-        (store_id,),
+        (effective_sid,),
     )
     active_fefo = []
     expired_batches = []
@@ -1124,9 +1150,9 @@ def pos_pharmacy_fefo(db: DB, store_id: int = 3):
         else:
             active_fefo.append(item)
 
-    low_items, _ = _compute_low_stock(db, store_id, "operator")
+    low_items, _ = _compute_low_stock(db, effective_sid, "operator")
     return {
-        "store_id": store_id,
+        "store_id": effective_sid,
         "batches": active_fefo,
         "expired_batches": expired_batches,
         "low_stock_count": len(low_items),
@@ -1137,12 +1163,13 @@ def pos_pharmacy_fefo(db: DB, store_id: int = 3):
 @app.get("/api/pos/pharmacy/substitutes")
 def pos_pharmacy_substitutes(db: DB, user: OptionalUser, store_id: int = 3, inn: str = ""):
     role = user.get("role", "guest")
+    effective_sid = _scoped_store_id(user) or store_id
     clean_inn = inn.strip().lower()
     if not clean_inn:
         rows = records(
             db,
             "SELECT * FROM products WHERE store_id=? AND category='pharmacy' AND active=1 ORDER BY inn_generic, price_afn",
-            (store_id,),
+            (effective_sid,),
         )
     else:
         rows = records(
@@ -1150,21 +1177,22 @@ def pos_pharmacy_substitutes(db: DB, user: OptionalUser, store_id: int = 3, inn:
             """SELECT * FROM products
                WHERE store_id=? AND category='pharmacy' AND active=1 AND LOWER(inn_generic) LIKE ?
                ORDER BY price_afn ASC""",
-            (store_id, f"%{clean_inn}%"),
+            (effective_sid, f"%{clean_inn}%"),
         )
     return {
-        "store_id": store_id,
+        "store_id": effective_sid,
         "inn": inn,
         "substitutes": [svc.sanitize_product(r, role) for r in rows],
     }
 
 
 @app.get("/api/pos/nasiya")
-def pos_nasiya_list(db: DB, store_id: int = 1):
+def pos_nasiya_list(db: DB, user: OptionalUser, store_id: int = 1):
+    effective_sid = _scoped_store_id(user) or store_id
     customers = records(
         db,
         "SELECT * FROM nasiya_customers WHERE store_id=? ORDER BY balance_afn DESC, id ASC",
-        (store_id,),
+        (effective_sid,),
     )
     for c in customers:
         c["ledger"] = records(
@@ -1217,9 +1245,10 @@ def pos_nasiya_repay(customer_id: int, body: NasiyaRepayBody, db: DB, user: Opti
 
 
 @app.get("/api/pos/transfers")
-def pos_transfers_list(db: DB, store_id: int | None = None):
-    if store_id:
-        rows = records(db, "SELECT * FROM stock_transfers WHERE to_store_id=? ORDER BY id DESC", (store_id,))
+def pos_transfers_list(db: DB, user: OptionalUser, store_id: int | None = None):
+    effective_sid = _scoped_store_id(user) or store_id
+    if effective_sid:
+        rows = records(db, "SELECT * FROM stock_transfers WHERE to_store_id=? ORDER BY id DESC", (effective_sid,))
     else:
         rows = records(db, "SELECT * FROM stock_transfers ORDER BY id DESC")
     return {"transfers": [{**r, "items": json.loads(r["items_json"])} for r in rows]}
@@ -1255,7 +1284,8 @@ def pos_transfers_create(body: TransferCreateBody, db: DB, user: OptionalUser):
     if inv_type in ("transfer", "purchase") and not body.items:
         raise HTTPException(400, "Добавьте хотя бы один товар в накладную")
 
-    store = record(db, "SELECT * FROM stores WHERE id=?", (body.to_store_id,))
+    target_sid = _scoped_store_id(user) or body.to_store_id
+    store = record(db, "SELECT * FROM stores WHERE id=?", (target_sid,))
     if not store:
         raise HTTPException(404, "Торговая точка не найдена")
 
@@ -1277,10 +1307,10 @@ def pos_transfers_create(body: TransferCreateBody, db: DB, user: OptionalUser):
             pid = raw_item.get("product_id")
             prod = None
             if pid:
-                prod = record(db, "SELECT * FROM products WHERE id=? AND store_id=?", (int(pid), body.to_store_id))
+                prod = record(db, "SELECT * FROM products WHERE id=? AND store_id=?", (int(pid), target_sid))
             if not prod and raw_item.get("barcode"):
                 bc = normalize_digits(str(raw_item.get("barcode")))
-                prod = record(db, "SELECT * FROM products WHERE barcode=? AND store_id=?", (bc, body.to_store_id))
+                prod = record(db, "SELECT * FROM products WHERE barcode=? AND store_id=?", (bc, target_sid))
 
             if not prod and raw_item.get("is_new"):
                 new_name = str(raw_item.get("name") or raw_item.get("name_ru") or "").strip()
@@ -1288,7 +1318,7 @@ def pos_transfers_create(body: TransferCreateBody, db: DB, user: OptionalUser):
                     continue
                 sale_price = float(raw_item.get("sale_price_afn") or raw_item.get("price_afn") or max(unit_cost * 1.25, 10.0))
                 min_q = max(0.0, float(raw_item.get("min_stock_qty") if raw_item.get("min_stock_qty") is not None else 5.0))
-                bc = normalize_digits(str(raw_item.get("barcode") or "").strip()) or f"20{body.to_store_id:02d}{int(time.time() * 100) % 1000000000:09d}"
+                bc = normalize_digits(str(raw_item.get("barcode") or "").strip()) or f"20{target_sid:02d}{int(time.time() * 100) % 1000000000:09d}"
                 cat = raw_item.get("category") or ("pharmacy" if store["store_type"] == "pharmacy" else "general")
                 unit = raw_item.get("unit") if raw_item.get("unit") in ("unit", "kg", "seer", "pack") else "unit"
                 wh_usd = round((unit_cost / USD_RATE_AFN) if unit_cost > 0 else (sale_price / USD_RATE_AFN * 0.78), 2)
@@ -1299,7 +1329,7 @@ def pos_transfers_create(body: TransferCreateBody, db: DB, user: OptionalUser):
                         halal_certified, image_url, stock_qty, min_stock_qty, is_featured, active
                     ) VALUES(?,?,?,?,?,?,?,?,?,?,?,1,'',1,'/media/tea.jpg',?,?,0,1)""",
                     (
-                        body.to_store_id, f"S{body.to_store_id}-N-{bc[-6:]}", bc,
+                        target_sid, f"S{target_sid}-N-{bc[-6:]}", bc,
                         new_name, new_name, new_name, new_name, cat,
                         sale_price, wh_usd, unit, qty if auto_receive else 0.0, min_q,
                     ),
@@ -1332,7 +1362,7 @@ def pos_transfers_create(body: TransferCreateBody, db: DB, user: OptionalUser):
                 status, items_json, total_afn, receipt_photo_url, notes, created_at, received_at
             ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
             (
-                trf_no, inv_type, origin, (body.supplier_name or "").strip(), body.to_store_id,
+                trf_no, inv_type, origin, (body.supplier_name or "").strip(), target_sid,
                 status, json.dumps(processed_items, ensure_ascii=False), total_afn, photo_url,
                 (body.notes or "").strip(), now_iso, received_at,
             ),
@@ -1389,18 +1419,36 @@ def pos_transfers_confirm(transfer_id: int, body: TransferConfirmBody, db: DB, u
 @app.get("/api/cloud/overview")
 def cloud_overview(db: DB, user: OptionalUser):
     _forbid_roles(user, "cashier", "customer")
-    stores = records(db, "SELECT * FROM stores ORDER BY id")
-    receipts_summary = record(
-        db,
-        "SELECT COUNT(*) total_receipts, COALESCE(SUM(total_afn),0) total_gmv_afn, COALESCE(SUM(fee_afn),0) total_fee_afn FROM receipts",
-    )
-    scanners = records(db, "SELECT * FROM scanners ORDER BY id")
-    voids = records(
-        db,
-        """SELECT v.*, s.name store_name FROM void_scans v
-           LEFT JOIN stores s ON s.id=v.store_id
-           ORDER BY v.id DESC LIMIT 20""",
-    )
+    scoped_sid = _scoped_store_id(user)
+    if scoped_sid:
+        stores = records(db, "SELECT * FROM stores WHERE id=?", (scoped_sid,))
+        receipts_summary = record(
+            db,
+            "SELECT COUNT(*) total_receipts, COALESCE(SUM(total_afn),0) total_gmv_afn, COALESCE(SUM(fee_afn),0) total_fee_afn FROM receipts WHERE store_id=?",
+            (scoped_sid,),
+        )
+        scanners = records(db, "SELECT * FROM scanners WHERE store_id=? ORDER BY id", (scoped_sid,))
+        voids = records(
+            db,
+            """SELECT v.*, s.name store_name FROM void_scans v
+               LEFT JOIN stores s ON s.id=v.store_id
+               WHERE v.store_id=?
+               ORDER BY v.id DESC LIMIT 20""",
+            (scoped_sid,),
+        )
+    else:
+        stores = records(db, "SELECT * FROM stores ORDER BY id")
+        receipts_summary = record(
+            db,
+            "SELECT COUNT(*) total_receipts, COALESCE(SUM(total_afn),0) total_gmv_afn, COALESCE(SUM(fee_afn),0) total_fee_afn FROM receipts",
+        )
+        scanners = records(db, "SELECT * FROM scanners ORDER BY id")
+        voids = records(
+            db,
+            """SELECT v.*, s.name store_name FROM void_scans v
+               LEFT JOIN stores s ON s.id=v.store_id
+               ORDER BY v.id DESC LIMIT 20""",
+        )
     agent = record(db, "SELECT id, name, email, agent_deposit_limit_afn, agent_balance_used_afn FROM users WHERE role='agent' LIMIT 1")
     in_stock_count = sum(1 for s in scanners if s["deposit_mode"] == "in_stock")
     assigned_count = sum(1 for s in scanners if s["deposit_mode"] in ("deposit_50", "anchor_zero"))
@@ -1452,12 +1500,23 @@ def cloud_overview(db: DB, user: OptionalUser):
 @app.get("/api/cloud/scanners")
 def cloud_scanners(db: DB, user: OptionalUser):
     _forbid_roles(user, "customer")
-    rows = records(
-        db,
-        """SELECT sc.*, s.name store_name, s.nahia store_nahia
-           FROM scanners sc LEFT JOIN stores s ON s.id=sc.store_id
-           ORDER BY sc.id""",
-    )
+    scoped_sid = _scoped_store_id(user)
+    if scoped_sid:
+        rows = records(
+            db,
+            """SELECT sc.*, s.name store_name, s.nahia store_nahia
+               FROM scanners sc LEFT JOIN stores s ON s.id=sc.store_id
+               WHERE sc.store_id=?
+               ORDER BY sc.id""",
+            (scoped_sid,),
+        )
+    else:
+        rows = records(
+            db,
+            """SELECT sc.*, s.name store_name, s.nahia store_nahia
+               FROM scanners sc LEFT JOIN stores s ON s.id=sc.store_id
+               ORDER BY sc.id""",
+        )
     return {"scanners": rows}
 
 
@@ -1597,27 +1656,30 @@ def cloud_wallet_topup(store_id: int, body: WalletTopupBody, db: DB, user: Optio
 
 
 @app.get("/api/cloud/hash-audit")
-def cloud_hash_audit(db: DB, store_id: int = 1):
-    return svc.audit_hash_chain(db, store_id)
+def cloud_hash_audit(db: DB, user: OptionalUser, store_id: int = 1):
+    effective_sid = _scoped_store_id(user) or store_id
+    return svc.audit_hash_chain(db, effective_sid)
 
 
 @app.get("/api/cloud/tax-report")
 def cloud_tax_report(db: DB, user: OptionalUser, store_id: int = 1, quarter: str = "2026-Q4"):
     _forbid_roles(user, "cashier", "customer")
-    return svc.compute_tax_report(db, store_id, quarter)
+    effective_sid = _scoped_store_id(user) or store_id
+    return svc.compute_tax_report(db, effective_sid, quarter)
 
 
 @app.get("/api/cloud/tax-report.xlsx")
 def cloud_tax_report_xlsx(db: DB, user: OptionalUser, store_id: int = 1, quarter: str = "2026-Q4"):
     _forbid_roles(user, "cashier", "customer")
-    report = svc.compute_tax_report(db, store_id, quarter)
+    effective_sid = _scoped_store_id(user) or store_id
+    report = svc.compute_tax_report(db, effective_sid, quarter)
     receipts = records(
         db,
         "SELECT * FROM receipts WHERE store_id=? ORDER BY seq_no DESC",
-        (store_id,),
+        (effective_sid,),
     )
     stream = build_tax_report_xlsx(report, receipts)
-    filename = f"ashna_ard_tax_{store_id}_{quarter}.xlsx"
+    filename = f"ashna_ard_tax_{effective_sid}_{quarter}.xlsx"
     return StreamingResponse(
         stream,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

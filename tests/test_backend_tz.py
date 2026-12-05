@@ -700,3 +700,51 @@ def test_enterprise_registration_reorder_and_photo_invoice(client: TestClient):
     low_names = {p["name_ru"] for p in reorder2["low_stock_items"]}
     assert "Молоток 500г" not in low_names
     assert "Дрель ударная 750Вт" in low_names
+
+
+def test_single_store_role_isolation(client: TestClient):
+    """Owner, cashier, pharmacist, and courier see ONLY their own store even if another store_id is requested."""
+    # Platform operator sees all seeded stores
+    op_headers = _login_headers(client, "operator@ashna.af")
+    op_boot = client.get("/api/bootstrap", params={"store_id": 1}, headers=op_headers).json()
+    assert len(op_boot["stores"]) >= 4
+
+    # Store owner (store_id=1) sees ONLY store 1 even when asking for store_id=3
+    owner_headers = _login_headers(client, "owner@ashna.af")
+    owner_boot = client.get("/api/bootstrap", params={"store_id": 3}, headers=owner_headers).json()
+    assert [s["id"] for s in owner_boot["stores"]] == [1]
+    assert owner_boot["active_store"]["id"] == 1
+    assert all(p["store_id"] == 1 for p in owner_boot["products"])
+
+    # Owner's Cloud Analytics overview & scanners are strictly scoped to store 1
+    owner_cloud = client.get("/api/cloud/overview", headers=owner_headers).json()
+    assert [s["id"] for s in owner_cloud["stores"]] == [1]
+
+    # Owner's Express storefront preview is strictly scoped to store 1
+    owner_cat = client.get("/api/express/catalog", params={"store_id": 3}, headers=owner_headers).json()
+    assert owner_cat["nearest_store"]["id"] == 1
+
+    # Pharmacist (store_id=3) sees ONLY store 3 even when requesting store_id=1
+    ph_headers = _login_headers(client, "pharmacist@ashna.af")
+    ph_boot = client.get("/api/bootstrap", params={"store_id": 1}, headers=ph_headers).json()
+    assert [s["id"] for s in ph_boot["stores"]] == [3]
+    assert ph_boot["active_store"]["id"] == 3
+
+    # Cashier sees ONLY their assigned store even when requesting a different store_id
+    cash_headers = _login_headers(client, "cashier@ashna.af")
+    cash_me = client.get("/api/auth/me", headers=cash_headers).json()["user"]
+    cash_sid = cash_me["store_id"]
+    other_sid = 1 if cash_sid != 1 else 3
+    cash_boot = client.get("/api/bootstrap", params={"store_id": other_sid}, headers=cash_headers).json()
+    assert [s["id"] for s in cash_boot["stores"]] == [cash_sid]
+    assert cash_boot["active_store"]["id"] == cash_sid
+
+    # Courier sees ONLY their assigned store in bootstrap and express orders
+    cour_headers = _login_headers(client, "courier@ashna.af")
+    cour_me = client.get("/api/auth/me", headers=cour_headers).json()["user"]
+    cour_sid = cour_me["store_id"]
+    cour_other = 1 if cour_sid != 1 else 3
+    cour_boot = client.get("/api/bootstrap", params={"store_id": cour_other}, headers=cour_headers).json()
+    assert [s["id"] for s in cour_boot["stores"]] == [cour_sid]
+    cour_orders = client.get("/api/express/orders", params={"store_id": cour_other}, headers=cour_headers).json()["orders"]
+    assert all(o["store_id"] == cour_sid for o in cour_orders)

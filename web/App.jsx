@@ -340,9 +340,12 @@ export default function App() {
           if (meUser?.store_id) {
             setActiveStoreId(Number(meUser.store_id));
           }
+          if (!readPref(PREF_WS_KEY, '') && meUser?.role && ROLE_HOME[meUser.role]) {
+            setWorkspaceState(ROLE_HOME[meUser.role]);
+          }
           if (meUser?.role === 'pharmacist') {
             setPosTab('pharmacy');
-          } else if (meUser?.role === 'cashier') {
+          } else if (meUser?.role === 'cashier' || meUser?.role === 'owner') {
             setPosTab('register');
           }
         }
@@ -389,12 +392,12 @@ export default function App() {
       if (role === 'pharmacist') {
         setPosTab('pharmacy');
         onSwitchWorkspace('pos');
-      } else if (role === 'cashier') {
+      } else if (role === 'cashier' || role === 'owner') {
         setPosTab('register');
         onSwitchWorkspace('pos');
       } else if (role === 'courier') {
         onSwitchWorkspace('courier');
-      } else if (role === 'operator' || role === 'owner' || role === 'agent') {
+      } else if (role === 'operator' || role === 'agent') {
         onSwitchWorkspace('cloud');
       } else if (role === 'customer') {
         onSwitchWorkspace('express');
@@ -411,6 +414,7 @@ export default function App() {
       await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
       setAuthToken('');
       setCurrentUser(null);
+      await onRefreshBootstrap(activeStoreId);
       return;
     }
     try {
@@ -423,16 +427,20 @@ export default function App() {
       }
       const userObj = res?.user || demoUsers.find((u) => u.email === email) || null;
       setCurrentUser(userObj);
+      const nextStoreId = userObj?.store_id ? Number(userObj.store_id) : activeStoreId;
       if (userObj?.store_id) {
-        setActiveStoreId(userObj.store_id);
+        setActiveStoreId(nextStoreId);
       }
+      await onRefreshBootstrap(nextStoreId);
       routeWorkspaceForRole(userObj?.role);
     } catch {
       const fallbackUser = demoUsers.find((u) => u.email === email) || null;
       setCurrentUser(fallbackUser);
+      const nextStoreId = fallbackUser?.store_id ? Number(fallbackUser.store_id) : activeStoreId;
       if (fallbackUser?.store_id) {
-        setActiveStoreId(fallbackUser.store_id);
+        setActiveStoreId(nextStoreId);
       }
+      await onRefreshBootstrap(nextStoreId);
       routeWorkspaceForRole(fallbackUser?.role);
     } finally {
       closeProfilePopover();
@@ -702,16 +710,25 @@ export default function App() {
       }));
     }
     if (hasMore) {
-      const wsItems = [
-        { id: 'cloud', label: ts('wsCloud') },
-        { id: 'pos', label: ts('wsPos') },
-        { id: 'express', label: ts('wsExpress') },
-        { id: 'courier', label: ts('wsCourier') },
-      ].map((item) => ({
-        ...item,
-        active: !screen && workspace === item.id,
-        onClick: () => goWorkspace(item.id),
-      }));
+      const allWs = userRoleCode === 'owner'
+        ? [
+            { id: 'pos', label: ts('wsPos') },
+            { id: 'cloud', label: ts('wsCloud') },
+            { id: 'express', label: ts('wsExpress') },
+          ]
+        : [
+            { id: 'cloud', label: ts('wsCloud') },
+            { id: 'pos', label: ts('wsPos') },
+            { id: 'express', label: ts('wsExpress') },
+            { id: 'courier', label: ts('wsCourier') },
+          ];
+      const wsItems = allWs
+        .filter((item) => allowed.includes(item.id))
+        .map((item) => ({
+          ...item,
+          active: !screen && workspace === item.id,
+          onClick: () => goWorkspace(item.id),
+        }));
       return [
         ...wsItems,
         {
@@ -1127,7 +1144,7 @@ export default function App() {
           </div>
 
           <div className="topbar-right shell-controls">
-            {storeOptions.length > 0 && (
+            {storeOptions.length > 1 ? (
               <DropdownSelect
                 size="sm"
                 align="end"
@@ -1142,7 +1159,31 @@ export default function App() {
                 options={storeOptions}
                 className="topbar-store-select"
               />
-            )}
+            ) : selectedStoreLabel ? (
+              <span
+                className="topbar-store-badge"
+                data-testid="topbar-single-store-badge"
+                title={selectedStoreLabel}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  height: 36,
+                  paddingInline: 12,
+                  borderRadius: 8,
+                  border: '1px solid var(--line, #DCDAD4)',
+                  background: 'var(--surface, #FFFFFF)',
+                  color: 'var(--ink, #0E0F12)',
+                  fontSize: 13,
+                  fontWeight: 500,
+                  maxWidth: 260,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {selectedStoreLabel}
+              </span>
+            ) : null}
 
             <div
               className="lang-switcher"

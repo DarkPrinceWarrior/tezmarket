@@ -405,7 +405,7 @@ export function TransfersPanel({
     try {
       const sid = Number(activeStoreId || 1);
       const reqs = [
-        apiFetch('/api/pos/transfers'),
+        apiFetch(`/api/pos/transfers?store_id=${sid}`),
         apiFetch(`/api/pos/reorder?store_id=${sid}`),
       ];
       if (stores.length === 0) reqs.push(apiFetch(`/api/bootstrap?store_id=${sid}`));
@@ -1194,7 +1194,7 @@ export function TransfersPanel({
                 required
               />
             </div>
-            {storeOptions.length > 0 && (
+            {storeOptions.length > 1 && (
               <div className="field">
                 <label htmlFor="inv-dest-store">{ui.destStoreLabel}</label>
                 <DropdownSelect

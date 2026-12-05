@@ -241,7 +241,7 @@ export function createShellT(lang) {
 // redirected to the role's home workspace.
 export const ROLE_WORKSPACES = {
   operator: ['cloud', 'pos', 'express', 'courier'],
-  owner: ['cloud', 'pos', 'express', 'courier'],
+  owner: ['pos', 'cloud', 'express'],
   cashier: ['pos'],
   pharmacist: ['pos'],
   courier: ['courier'],
@@ -252,7 +252,7 @@ export const ROLE_WORKSPACES = {
 
 export const ROLE_HOME = {
   operator: 'cloud',
-  owner: 'cloud',
+  owner: 'pos',
   cashier: 'pos',
   pharmacist: 'pos',
   courier: 'courier',

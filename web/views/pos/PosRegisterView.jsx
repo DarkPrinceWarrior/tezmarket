@@ -205,10 +205,12 @@ export function PosRegisterView({
   const [offlineMode, setOfflineMode] = useState(false);
   const [offlineQueue, setOfflineQueue] = useState(() => offlinePosQueue.list());
 
-  // POS Terminal state (mode, multiplier, numeric keypad)
+  // POS Terminal state (mode, multiplier, numeric keypad, product detail modal)
   const [posMode, setPosMode] = useState('tiles'); // 'tiles' | 'keypad'
   const [qtyMult, setQtyMult] = useState(1);
   const [keypadBuf, setKeypadBuf] = useState('');
+  const [detailProduct, setDetailProduct] = useState(null);
+  const [detailQty, setDetailQty] = useState(1);
 
   // Receipt & operational feedback
   const [receiptModalOpen, setReceiptModalOpen] = useState(false);
@@ -561,6 +563,18 @@ export function PosRegisterView({
     );
   };
 
+  const handleDecrementProduct = (product) => {
+    if (!product) return;
+    const match = cart.find((item) => item.product.id === product.id);
+    if (!match) return;
+    handleStepCartLine(match, -1);
+  };
+
+  const handleOpenProductDetail = (product) => {
+    setDetailProduct(product);
+    setDetailQty(Math.max(1, qtyMult));
+  };
+
   const handleClearVoidCart = async () => {
     if (!cart.length) return;
     if (!offlineMode) {
@@ -779,6 +793,28 @@ export function PosRegisterView({
         keypadScan: 'Найти / добавить',
         keypadClear: 'C',
         lowTag: 'Мало',
+        inStockTag: 'В наличии',
+        addQuickLabel: 'Добавить в чек',
+        incQuickLabel: 'Увеличить количество',
+        decQuickLabel: 'Уменьшить количество',
+        openDetailLabel: 'Подробнее о товаре',
+        detailStock: 'Остаток на складе',
+        detailMinStock: 'Мин. порог заказа',
+        detailSku: 'Артикул (SKU)',
+        detailBarcode: 'Штрихкод',
+        detailInn: 'МНН / Состав',
+        detailDosage: 'Фасовка / Дозировка',
+        detailAfda: 'Регистрация AFDA',
+        detailStorage: 'Хранение',
+        storageHot: 'Термобокс 65 °C',
+        storagePharma: '15–25 °C · сухое место',
+        storageStd: 'Стандартные условия',
+        halalBadge: 'Халал',
+        addToTicketBtn: 'Добавить в чек',
+        goToTicketBtn: 'Перейти к чеку',
+        descPharma: 'Фармацевтический препарат с контролем партий и сроков годности (FEFO).',
+        descHot: 'Свежеприготовленный горячий продукт. Отпускается поштучно или порционно.',
+        descDefault: 'Товар в наличии на складе торговой точки. Нажмите «+» для быстрого добавления в чек.',
       },
       en: {
         filterAll: 'All Items',
@@ -794,6 +830,28 @@ export function PosRegisterView({
         keypadScan: 'Find / Add',
         keypadClear: 'C',
         lowTag: 'Low',
+        inStockTag: 'In stock',
+        addQuickLabel: 'Add to ticket',
+        incQuickLabel: 'Increase quantity',
+        decQuickLabel: 'Decrease quantity',
+        openDetailLabel: 'View product details',
+        detailStock: 'Stock on hand',
+        detailMinStock: 'Min reorder level',
+        detailSku: 'SKU',
+        detailBarcode: 'Barcode',
+        detailInn: 'Generic (INN)',
+        detailDosage: 'Pack / Dosage',
+        detailAfda: 'AFDA Reg.',
+        detailStorage: 'Storage',
+        storageHot: '65 °C Thermobox',
+        storagePharma: '15–25 °C · Dry storage',
+        storageStd: 'Standard shelf',
+        halalBadge: 'Halal',
+        addToTicketBtn: 'Add to ticket',
+        goToTicketBtn: 'Go to ticket',
+        descPharma: 'Certified pharmacy item with batch & expiry (FEFO) tracking.',
+        descHot: 'Freshly prepared hot item. Ready for immediate counter checkout.',
+        descDefault: 'Available in store inventory. Tap «+» on the card to add directly to the ticket.',
       },
       fa: {
         filterAll: 'همه کالاها',
@@ -809,6 +867,28 @@ export function PosRegisterView({
         keypadScan: 'جستجو / افزودن',
         keypadClear: 'پاک',
         lowTag: 'کم',
+        inStockTag: 'موجود',
+        addQuickLabel: 'افزودن به فاکتور',
+        incQuickLabel: 'افزایش تعداد',
+        decQuickLabel: 'کاهش تعداد',
+        openDetailLabel: 'جزئیات کالا',
+        detailStock: 'موجودی انبار',
+        detailMinStock: 'حداقل موجودی سفارش',
+        detailSku: 'کد کالا (SKU)',
+        detailBarcode: 'بارکد',
+        detailInn: 'نام علمی (INN)',
+        detailDosage: 'بسته‌بندی / دوز',
+        detailAfda: 'ثبت AFDA',
+        detailStorage: 'شرایط نگهداری',
+        storageHot: 'ترموباکس ۶۵ درجه',
+        storagePharma: '۱۵–۲۵ درجه · جای خشک',
+        storageStd: 'شرایط عادی فروشگاه',
+        halalBadge: 'حلال',
+        addToTicketBtn: 'افزودن به فاکتور',
+        goToTicketBtn: 'مشاهده فاکتور',
+        descPharma: 'دوای ثبت‌شده با کنترول بچ و تاریخ انقضا (FEFO).',
+        descHot: 'محصول تازه و داغ آماده فروش در صندوق.',
+        descDefault: 'موجود در انبار فروشگاه. برای افزودن سریع روی علامت «+» بزنید.',
       },
       ps: {
         filterAll: 'ټول توکي',
@@ -824,6 +904,28 @@ export function PosRegisterView({
         keypadScan: 'موندل / زیاتول',
         keypadClear: 'پاک',
         lowTag: 'کم',
+        inStockTag: 'شتون لري',
+        addQuickLabel: 'بل ته زیاتول',
+        incQuickLabel: 'شمېر زیاتول',
+        decQuickLabel: 'شمېر کمول',
+        openDetailLabel: 'د توکي جزییات',
+        detailStock: 'په ګدام کې شته',
+        detailMinStock: 'د فرمایش لږترلږه کچه',
+        detailSku: 'د توکي کوډ (SKU)',
+        detailBarcode: 'بارکډ',
+        detailInn: 'علمي نوم (INN)',
+        detailDosage: 'بسته / اندازه',
+        detailAfda: 'د AFDA ثبت',
+        detailStorage: 'ساتنه',
+        storageHot: 'ترموباکس ۶۵ درجې',
+        storagePharma: '۱۵–۲۵ درجې · وچ ځای',
+        storageStd: 'عادي شرایط',
+        halalBadge: 'حلال',
+        addToTicketBtn: 'بل ته زیاتول',
+        goToTicketBtn: 'بل ته تلل',
+        descPharma: 'د بیچ او نیټې کنټرول (FEFO) سره ثبت شوی درمل.',
+        descHot: 'تازه او ګرم محصول، د چټک پلور لپاره چمتو.',
+        descDefault: 'د هټۍ په ګدام کې شته. د چټک زیاتولو لپاره پر «+» کلیک وکړئ.',
       },
     };
     return map[lang] || map.ru;
@@ -1534,69 +1636,172 @@ export function PosRegisterView({
         }
         .pos-catalog-grid {
           display: grid;
-          grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
-          gap: 10px;
+          grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+          gap: 12px;
         }
         @media (max-width: 699px) {
           .pos-catalog-grid {
             grid-template-columns: repeat(2, minmax(0, 1fr));
-            gap: 8px;
+            gap: 10px;
           }
         }
-        .pos-catalog-tile {
+        .pos-photo-card {
           position: relative;
           display: flex;
           flex-direction: column;
-          justify-content: space-between;
-          gap: 8px;
           min-width: 0;
-          min-height: 108px;
-          padding: 12px;
-          text-align: start;
           background: var(--surface, #FFFFFF);
           border: 1px solid var(--line, #DCDAD4);
-          border-radius: 10px;
-          cursor: pointer;
-          transition: border-color 0.14s ease, background-color 0.14s ease, transform 0.08s ease;
+          border-radius: 12px;
+          overflow: hidden;
+          transition: border-color 0.14s ease, box-shadow 0.14s ease;
         }
-        .pos-catalog-tile.has-qty {
+        .pos-photo-card.has-qty {
           border-color: var(--brand-accent, #B23E25);
           box-shadow: inset 0 0 0 1px var(--brand-accent, #B23E25);
         }
-        .pos-catalog-tile:hover {
+        .pos-photo-card:hover {
           border-color: var(--border-strong, #7A7972);
         }
-        .pos-catalog-tile:active {
-          transform: scale(0.985);
-          background: var(--surface-hover, #ECEBE6);
-        }
-        .pos-tile-top {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 6px;
-        }
-        .pos-tile-sku {
-          font-family: var(--font-mono);
-          font-size: 10.5px;
-          font-weight: 500;
-          color: var(--muted, #5A5E66);
-          letter-spacing: 0.02em;
+        .pos-photo-well {
+          position: relative;
+          width: 100%;
+          aspect-ratio: 4 / 3;
+          background: var(--surface-subtle, #F0EFEA);
           overflow: hidden;
-          text-overflow: ellipsis;
+          cursor: pointer;
+        }
+        .pos-photo-img {
+          width: 100%;
+          height: 100%;
+          object-fit: cover;
+          display: block;
+          transition: transform 0.2s ease;
+        }
+        .pos-photo-card:hover .pos-photo-img {
+          transform: scale(1.03);
+        }
+        .pos-photo-badges {
+          position: absolute;
+          inset-block-start: 8px;
+          inset-inline-start: 8px;
+          display: flex;
+          gap: 4px;
+          flex-wrap: wrap;
+          pointer-events: none;
+        }
+        .pos-photo-tag {
+          padding: 2px 7px;
+          border-radius: 6px;
+          font-size: 10.5px;
+          font-weight: 700;
+          line-height: 1.35;
+          letter-spacing: 0.02em;
+          background: rgba(14, 15, 18, 0.8);
+          color: #FFFFFF;
+          backdrop-filter: blur(4px);
+        }
+        .pos-photo-tag.is-low {
+          background: var(--brand-accent, #B23E25);
+          color: #FFFFFF;
+        }
+        .pos-photo-add {
+          position: absolute;
+          inset-block-end: 8px;
+          inset-inline-end: 8px;
+          z-index: 3;
+          display: inline-flex;
+          align-items: center;
+        }
+        .pos-photo-plus {
+          width: 40px;
+          height: 40px;
+          border-radius: 10px;
+          border: 1px solid rgba(14, 15, 18, 0.1);
+          background: rgba(255, 255, 255, 0.96);
+          color: var(--ink, #0E0F12);
+          font-size: 22px;
+          font-weight: 500;
+          line-height: 1;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          box-shadow: 0 3px 10px rgba(14, 15, 18, 0.16);
+          cursor: pointer;
+          transition: transform 0.08s ease, background-color 0.14s ease, color 0.14s ease;
+        }
+        .pos-photo-plus:hover {
+          background: var(--brand, #0E0F12);
+          color: #FFFFFF;
+        }
+        .pos-photo-plus:active {
+          transform: scale(0.92);
+        }
+        .pos-photo-stepper {
+          display: inline-flex;
+          align-items: center;
+          height: 36px;
+          border-radius: 10px;
+          background: var(--brand, #0E0F12);
+          color: #FFFFFF;
+          box-shadow: 0 3px 10px rgba(14, 15, 18, 0.22);
+          overflow: hidden;
+        }
+        .pos-photo-step {
+          width: 34px;
+          height: 36px;
+          border: 0;
+          background: transparent;
+          color: #FFFFFF;
+          font-size: 17px;
+          font-weight: 600;
+          line-height: 1;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          cursor: pointer;
+        }
+        .pos-photo-step:active {
+          background: rgba(255, 255, 255, 0.14);
+        }
+        .pos-photo-qty {
+          min-width: 24px;
+          padding-inline: 2px;
+          text-align: center;
+          font-family: var(--font-mono);
+          font-size: 13px;
+          font-weight: 700;
+          font-variant-numeric: tabular-nums;
+        }
+        .pos-photo-body {
+          display: flex;
+          flex-direction: column;
+          gap: 5px;
+          padding: 10px 11px 11px;
+          flex: 1;
+          cursor: pointer;
+        }
+        .pos-photo-price-row {
+          display: flex;
+          align-items: baseline;
+          gap: 4px;
+          flex-wrap: wrap;
+        }
+        .pos-photo-price {
+          font-family: var(--font-mono);
+          font-size: 15px;
+          font-weight: 700;
+          color: var(--ink, #0E0F12);
+          font-variant-numeric: tabular-nums;
           white-space: nowrap;
         }
-        .pos-tile-dot {
-          width: 7px;
-          height: 7px;
-          border-radius: 999px;
-          background: var(--success, #1F7A54);
-          flex-shrink: 0;
+        .pos-photo-unit {
+          font-size: 11.5px;
+          color: var(--muted, #5A5E66);
+          white-space: nowrap;
         }
-        .pos-tile-dot.is-low {
-          background: var(--brand-accent, #B23E25);
-        }
-        .pos-tile-name {
+        .pos-photo-title {
+          margin: 0;
           font-size: 13.5px;
           font-weight: 600;
           line-height: 1.3;
@@ -1607,50 +1812,150 @@ export function PosRegisterView({
           overflow: hidden;
           overflow-wrap: anywhere;
         }
-        .pos-tile-badge {
-          position: absolute;
-          inset-block-start: 8px;
-          inset-inline-end: 8px;
-          min-width: 26px;
-          height: 22px;
-          padding-inline: 7px;
-          border-radius: 6px;
-          background: var(--brand-accent, #B23E25);
-          color: #FFFFFF;
-          font-family: var(--font-mono);
-          font-size: 11.5px;
-          font-weight: 700;
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          white-space: nowrap;
+        .pos-photo-title-btn {
+          all: unset;
+          cursor: pointer;
+          display: block;
+          width: 100%;
         }
-        .pos-tile-foot {
-          display: flex;
-          align-items: baseline;
-          justify-content: space-between;
-          gap: 6px;
+        .pos-photo-title-btn:focus-visible {
+          outline: 2px solid var(--brand-accent, #B23E25);
+          outline-offset: 2px;
+          border-radius: 4px;
+        }
+        .pos-photo-meta {
+          margin-top: auto;
           padding-top: 6px;
           border-top: 1px solid var(--line-subtle, #E7E5DF);
-          margin-top: auto;
-        }
-        .pos-tile-stock {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 6px;
           font-family: var(--font-mono);
           font-size: 11px;
           color: var(--muted, #5A5E66);
-          white-space: nowrap;
           font-variant-numeric: tabular-nums;
         }
-        .pos-tile-stock.is-low {
+        .pos-photo-stock.is-low {
           color: var(--brand-accent, #B23E25);
           font-weight: 600;
         }
-        .pos-tile-foot > strong {
+        .pos-photo-sku {
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+          opacity: 0.78;
+        }
+        .pos-detail-modal,
+        .pos-detail-modal .modal-header,
+        .pos-detail-modal .modal-body,
+        .pos-detail-modal .modal-footer {
+          background: #FFFFFF !important;
+          backdrop-filter: none !important;
+        }
+        .pos-detail-body {
+          display: grid;
+          gap: 14px;
+        }
+        .pos-detail-media {
+          width: 100%;
+          aspect-ratio: 16 / 10;
+          border-radius: 10px;
+          overflow: hidden;
+          background: var(--surface-subtle, #F0EFEA);
+          border: 1px solid var(--line, #DCDAD4);
+        }
+        .pos-detail-media img {
+          width: 100%;
+          height: 100%;
+          object-fit: cover;
+          display: block;
+        }
+        .pos-detail-price-bar {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          flex-wrap: wrap;
+          gap: 8px;
+        }
+        .pos-detail-price {
           font-family: var(--font-mono);
-          font-size: 14px;
+          font-size: 22px;
           font-weight: 700;
           color: var(--ink, #0E0F12);
-          white-space: nowrap;
+          font-variant-numeric: tabular-nums;
+        }
+        .pos-detail-desc {
+          margin: 0;
+          font-size: 13.5px;
+          line-height: 1.5;
+          color: var(--ink-secondary, #50545D);
+        }
+        .pos-detail-specs {
+          margin: 0;
+          display: grid;
+          gap: 0;
+          border: 1px solid var(--line, #DCDAD4);
+          border-radius: 10px;
+          overflow: hidden;
+          background: var(--surface-subtle, #F7F6F4);
+        }
+        .pos-detail-spec {
+          display: flex;
+          align-items: baseline;
+          justify-content: space-between;
+          gap: 12px;
+          padding: 9px 12px;
+          border-bottom: 1px solid var(--line-subtle, #E7E5DF);
+          font-size: 13px;
+        }
+        .pos-detail-spec:last-child {
+          border-bottom: 0;
+        }
+        .pos-detail-spec dt {
+          color: var(--muted, #5A5E66);
+        }
+        .pos-detail-spec dd {
+          margin: 0;
+          font-weight: 600;
+          color: var(--ink, #0E0F12);
+          text-align: end;
+        }
+        .pos-detail-foot {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          width: 100%;
+        }
+        .pos-detail-stepper {
+          display: inline-flex;
+          align-items: center;
+          height: 46px;
+          border-radius: 10px;
+          border: 1px solid var(--line, #DCDAD4);
+          background: var(--surface, #FFFFFF);
+          overflow: hidden;
+          flex-shrink: 0;
+        }
+        .pos-detail-step {
+          width: 42px;
+          height: 46px;
+          border: 0;
+          background: transparent;
+          color: var(--ink, #0E0F12);
+          font-size: 20px;
+          font-weight: 500;
+          cursor: pointer;
+        }
+        .pos-detail-step:hover {
+          background: var(--surface-subtle, #F0EFEA);
+        }
+        .pos-detail-qty {
+          min-width: 32px;
+          text-align: center;
+          font-family: var(--font-mono);
+          font-size: 15px;
+          font-weight: 700;
           font-variant-numeric: tabular-nums;
         }
         .pos-keypad-panel {
@@ -2665,42 +2970,122 @@ export function PosRegisterView({
                     {filteredTiles.map((p) => {
                       const inCart = cartQtyByProduct.get(p.id) || 0;
                       const isLow = Number(p.stock_qty || 0) <= Number(p.min_stock_qty ?? 5);
+                      const isPharma = p.category === 'pharmacy' || Boolean(p.afda_reg_no);
+                      const title = pickLocalized(p, 'name', lang) || p.name_ru || p.name_en;
+                      const unitLabel = t(`pos.unit.${p.unit}`, p.unit);
                       return (
-                        <button
+                        <article
                           key={p.id}
-                          type="button"
-                          className={`pos-catalog-tile ${inCart > 0 ? 'has-qty' : ''}`.trim()}
-                          onClick={() => {
-                            addProductToCart(p, { saleUnit: p.unit || 'unit', qty: qtyMult });
-                            if (qtyMult !== 1) setQtyMult(1);
-                          }}
+                          className={`pos-photo-card ${inCart > 0 ? 'has-qty' : ''}`.trim()}
+                          data-testid={`pos-product-card-${p.id}`}
                         >
-                          <div className="pos-tile-top">
-                            <span className="pos-tile-sku" dir="ltr">
-                              {p.sku || p.barcode || `#${p.id}`}
-                            </span>
-                            {inCart === 0 && (
-                              <span
-                                className={`pos-tile-dot ${isLow ? 'is-low' : ''}`}
-                                aria-hidden="true"
-                              />
+                          <div
+                            className="pos-photo-well"
+                            onClick={() => handleOpenProductDetail(p)}
+                          >
+                            <img
+                              src={p.image_url || '/media/tea.jpg'}
+                              alt={title}
+                              className="pos-photo-img"
+                              loading="lazy"
+                              decoding="async"
+                            />
+                            {(isPharma || isLow) && (
+                              <div className="pos-photo-badges">
+                                {isPharma && <span className="pos-photo-tag">AFDA</span>}
+                                {isLow && (
+                                  <span className="pos-photo-tag is-low">{posTerm.lowTag}</span>
+                                )}
+                              </div>
                             )}
+
+                            <div
+                              className="pos-photo-add"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              {inCart > 0 ? (
+                                <div className="pos-photo-stepper">
+                                  <button
+                                    type="button"
+                                    className="pos-photo-step"
+                                    aria-label={`${posTerm.decQuickLabel}: ${title}`}
+                                    data-testid={`pos-card-dec-${p.id}`}
+                                    onClick={() => handleDecrementProduct(p)}
+                                  >
+                                    −
+                                  </button>
+                                  <span className="pos-photo-qty" aria-live="polite">
+                                    {formatTrimmedQty(inCart, lang)}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="pos-photo-step"
+                                    aria-label={`${posTerm.incQuickLabel}: ${title}`}
+                                    data-testid={`pos-card-inc-${p.id}`}
+                                    onClick={() => {
+                                      addProductToCart(p, {
+                                        saleUnit: p.unit || 'unit',
+                                        qty: qtyMult,
+                                      });
+                                      if (qtyMult !== 1) setQtyMult(1);
+                                    }}
+                                  >
+                                    +
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="pos-photo-plus"
+                                  aria-label={`${posTerm.addQuickLabel}: ${title}`}
+                                  data-testid={`pos-card-add-${p.id}`}
+                                  onClick={() => {
+                                    addProductToCart(p, {
+                                      saleUnit: p.unit || 'unit',
+                                      qty: qtyMult,
+                                    });
+                                    if (qtyMult !== 1) setQtyMult(1);
+                                  }}
+                                >
+                                  +
+                                </button>
+                              )}
+                            </div>
                           </div>
-                          <span className="pos-tile-name">{pickLocalized(p, 'name', lang)}</span>
-                          {inCart > 0 && (
-                            <span className="pos-tile-badge" dir="ltr">
-                              ×{formatTrimmedQty(inCart, lang)}
-                            </span>
-                          )}
-                          <span className="pos-tile-foot">
-                            <span className={`pos-tile-stock ${isLow ? 'is-low' : ''}`}>
-                              {formatTrimmedQty(p.stock_qty, lang)} {t(`pos.unit.${p.unit}`, p.unit)}
-                            </span>
-                            <strong>
-                              <bdi dir={dir}>{formatAfn(p.price_afn, lang)}</bdi>
-                            </strong>
-                          </span>
-                        </button>
+
+                          <div
+                            className="pos-photo-body"
+                            onClick={() => handleOpenProductDetail(p)}
+                          >
+                            <div className="pos-photo-price-row">
+                              <strong className="pos-photo-price">
+                                <bdi dir={dir}>{formatAfn(p.price_afn, lang)}</bdi>
+                              </strong>
+                              <span className="pos-photo-unit">/ {unitLabel}</span>
+                            </div>
+                            <h3 className="pos-photo-title">
+                              <button
+                                type="button"
+                                className="pos-photo-title-btn"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleOpenProductDetail(p);
+                                }}
+                                data-testid={`pos-card-open-${p.id}`}
+                              >
+                                {title}
+                              </button>
+                            </h3>
+                            <div className="pos-photo-meta">
+                              <span className={`pos-photo-stock ${isLow ? 'is-low' : ''}`}>
+                                {formatTrimmedQty(p.stock_qty, lang)} {unitLabel}
+                              </span>
+                              <span className="pos-photo-sku" dir="ltr">
+                                {p.sku || `#${p.id}`}
+                              </span>
+                            </div>
+                          </div>
+                        </article>
                       );
                     })}
                   </div>
@@ -2791,7 +3176,7 @@ export function PosRegisterView({
           )}
         </div>
 
-        {phone && cart.length > 0 && !cartOpen && (
+        {phone && cart.length > 0 && !cartOpen && !detailProduct && (
           <>
             <div className="pos-cartbar-spacer" aria-hidden="true" />
             <button type="button" className="pos-cartbar" onClick={openCart}>
@@ -2860,6 +3245,183 @@ export function PosRegisterView({
           </div>,
           document.body
         )}
+
+      {/* PRODUCT DETAIL MODAL (Storefront-style photo & description card) */}
+      {(() => {
+        if (!detailProduct) return null;
+        const p = detailProduct;
+        const dTitle = pickLocalized(p, 'name', lang) || p.name_ru || p.name_en;
+        const dUnit = t(`pos.unit.${p.unit}`, p.unit);
+        const dInCart = cartQtyByProduct.get(p.id) || 0;
+        const dIsLow = Number(p.stock_qty || 0) <= Number(p.min_stock_qty ?? 5);
+        const dIsPharma = p.category === 'pharmacy' || Boolean(p.afda_reg_no);
+        const dIsHot = Number(p.thermobox_temp_c || 0) >= 60;
+        const dDesc =
+          pickLocalized(p, 'description', lang) ||
+          (dIsPharma ? posTerm.descPharma : dIsHot ? posTerm.descHot : posTerm.descDefault);
+        const dStorage = dIsHot
+          ? posTerm.storageHot
+          : dIsPharma
+          ? posTerm.storagePharma
+          : posTerm.storageStd;
+        const dPrice = Number(p.price_afn || 0);
+
+        return (
+          <Modal
+            open={Boolean(detailProduct)}
+            onClose={() => setDetailProduct(null)}
+            title={dTitle}
+            dir={dir}
+            className="pos-detail-modal"
+            footer={
+              dInCart > 0 ? (
+                <div className="pos-detail-foot">
+                  <div className="pos-detail-stepper">
+                    <button
+                      type="button"
+                      className="pos-detail-step"
+                      aria-label={posTerm.decQuickLabel}
+                      onClick={() => handleDecrementProduct(p)}
+                    >
+                      −
+                    </button>
+                    <span className="pos-detail-qty">{formatTrimmedQty(dInCart, lang)}</span>
+                    <button
+                      type="button"
+                      className="pos-detail-step"
+                      aria-label={posTerm.incQuickLabel}
+                      onClick={() => addProductToCart(p, { saleUnit: p.unit || 'unit', qty: 1 })}
+                    >
+                      +
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn--primary"
+                    style={{ flex: 1, minHeight: 46 }}
+                    data-testid="pos-detail-go-ticket-btn"
+                    onClick={() => {
+                      setDetailProduct(null);
+                      if (phone) openCart();
+                    }}
+                  >
+                    {posTerm.goToTicketBtn} · <bdi dir={dir}>{formatAfn(dPrice * dInCart, lang)}</bdi>
+                  </button>
+                </div>
+              ) : (
+                <div className="pos-detail-foot">
+                  <div className="pos-detail-stepper">
+                    <button
+                      type="button"
+                      className="pos-detail-step"
+                      aria-label={posTerm.decQuickLabel}
+                      onClick={() => setDetailQty((q) => Math.max(1, q - 1))}
+                    >
+                      −
+                    </button>
+                    <span className="pos-detail-qty">{formatTrimmedQty(detailQty, lang)}</span>
+                    <button
+                      type="button"
+                      className="pos-detail-step"
+                      aria-label={posTerm.incQuickLabel}
+                      onClick={() => setDetailQty((q) => q + 1)}
+                    >
+                      +
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn--primary"
+                    style={{ flex: 1, minHeight: 46 }}
+                    data-testid="pos-detail-add-btn"
+                    onClick={() => {
+                      addProductToCart(p, { saleUnit: p.unit || 'unit', qty: detailQty });
+                      setDetailProduct(null);
+                    }}
+                  >
+                    {posTerm.addToTicketBtn} · <bdi dir={dir}>{formatAfn(dPrice * detailQty, lang)}</bdi>
+                  </button>
+                </div>
+              )
+            }
+          >
+            <div className="pos-detail-body" data-testid="pos-product-detail-modal">
+              <div className="pos-detail-media">
+                <img src={p.image_url || '/media/tea.jpg'} alt={dTitle} />
+              </div>
+
+              <div className="pos-detail-price-bar">
+                <div>
+                  <strong className="pos-detail-price">
+                    <bdi dir={dir}>{formatAfn(dPrice, lang)}</bdi>
+                  </strong>{' '}
+                  <span style={{ fontSize: 13, color: 'var(--muted)' }}>/ {dUnit}</span>
+                </div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {dIsPharma && <Badge tone="sky">AFDA</Badge>}
+                  {p.halal_certified && !dIsPharma && (
+                    <Badge tone="emerald">{posTerm.halalBadge}</Badge>
+                  )}
+                  <Badge tone={dIsLow ? 'rose' : 'emerald'}>
+                    {dIsLow ? posTerm.lowTag : posTerm.inStockTag}
+                  </Badge>
+                </div>
+              </div>
+
+              <p className="pos-detail-desc">{dDesc}</p>
+
+              <dl className="pos-detail-specs">
+                <div className="pos-detail-spec">
+                  <dt>{posTerm.detailStock}</dt>
+                  <dd style={{ fontFamily: MONO_FONT, color: dIsLow ? 'var(--brand-accent)' : undefined }}>
+                    {formatTrimmedQty(p.stock_qty, lang)} {dUnit}
+                  </dd>
+                </div>
+                <div className="pos-detail-spec">
+                  <dt>{posTerm.detailMinStock}</dt>
+                  <dd style={{ fontFamily: MONO_FONT }}>
+                    {formatTrimmedQty(p.min_stock_qty ?? 5, lang)} {dUnit}
+                  </dd>
+                </div>
+                {p.sku && (
+                  <div className="pos-detail-spec">
+                    <dt>{posTerm.detailSku}</dt>
+                    <dd dir="ltr" style={{ fontFamily: MONO_FONT }}>{p.sku}</dd>
+                  </div>
+                )}
+                {p.barcode && (
+                  <div className="pos-detail-spec">
+                    <dt>{posTerm.detailBarcode}</dt>
+                    <dd dir="ltr" style={{ fontFamily: MONO_FONT }}>{p.barcode}</dd>
+                  </div>
+                )}
+                {p.inn_generic && (
+                  <div className="pos-detail-spec">
+                    <dt>{posTerm.detailInn}</dt>
+                    <dd>{p.inn_generic}</dd>
+                  </div>
+                )}
+                {(p.dosage || p.form) && (
+                  <div className="pos-detail-spec">
+                    <dt>{posTerm.detailDosage}</dt>
+                    <dd>{[p.dosage, p.form].filter(Boolean).join(' · ')}</dd>
+                  </div>
+                )}
+                {p.afda_reg_no && (
+                  <div className="pos-detail-spec">
+                    <dt>{posTerm.detailAfda}</dt>
+                    <dd dir="ltr" style={{ fontFamily: MONO_FONT }}>{p.afda_reg_no}</dd>
+                  </div>
+                )}
+                <div className="pos-detail-spec">
+                  <dt>{posTerm.detailStorage}</dt>
+                  <dd>{dStorage}</dd>
+                </div>
+              </dl>
+            </div>
+          </Modal>
+        );
+      })()}
 
       {/* AFDA EXPIRED MEDICINE HARD BLOCK MODAL */}
       <Modal
