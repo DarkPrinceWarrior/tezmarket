@@ -292,7 +292,7 @@ export function ReorderView({
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `tezmarket_order_store${activeStoreId}_${new Date().toISOString().slice(0, 10)}.xlsx`;
+      a.download = `ms_go_order_store${activeStoreId}_${new Date().toISOString().slice(0, 10)}.xlsx`;
       document.body.appendChild(a);
       a.click();
       a.remove();

@@ -7,10 +7,10 @@ export const LANGUAGES = [
 
 export const TRANSLATIONS = {
   ru: {
-    'app.title': 'ТезМаркет · Доставка и касса',
-    'app.brand': 'ТезМаркет',
-    'app.subtitle': 'Доставка и касса',
-    'app.city': 'Кабул · Доставка и касса',
+    'app.title': 'MS GO — Касса, склад и доставка',
+    'app.brand': 'MS GO',
+    'app.subtitle': 'Касса, склад и доставка',
+    'app.city': 'Кабул · Касса, склад и доставка',
     'nav.express': 'Витрина',
     'nav.expressLabel': 'Витрина',
     'nav.pos': 'Касса',
@@ -212,10 +212,10 @@ export const TRANSLATIONS = {
   },
 
   fa: {
-    'app.title': 'تیزمارکیت · تحویل و صندوق',
-    'app.brand': 'تیزمارکیت',
-    'app.subtitle': 'تحویل و صندوق',
-    'app.city': 'کابل · تحویل و صندوق',
+    'app.title': 'MS GO — صندوق، انبار و تحویل',
+    'app.brand': 'MS GO',
+    'app.subtitle': 'صندوق، انبار و تحویل',
+    'app.city': 'کابل · صندوق، انبار و تحویل',
     'nav.express': 'ویترین',
     'nav.expressLabel': 'ویترین',
     'nav.pos': 'صندوق',
@@ -417,10 +417,10 @@ export const TRANSLATIONS = {
   },
 
   ps: {
-    'app.title': 'تیزمارکیټ · رسول او صندوق',
-    'app.brand': 'تیزمارکیټ',
-    'app.subtitle': 'رسول او صندوق',
-    'app.city': 'کابل · رسول او صندوق',
+    'app.title': 'MS GO — صندوق، ګدام او رسول',
+    'app.brand': 'MS GO',
+    'app.subtitle': 'صندوق، ګدام او رسول',
+    'app.city': 'کابل · صندوق، ګدام او رسول',
     'nav.express': 'ویترین',
     'nav.expressLabel': 'ویترین',
     'nav.pos': 'صندوق',
@@ -622,10 +622,10 @@ export const TRANSLATIONS = {
   },
 
   en: {
-    'app.title': 'TezMarket · Express & POS',
-    'app.brand': 'TezMarket',
-    'app.subtitle': 'Express & POS',
-    'app.city': 'Kabul · Express & POS',
+    'app.title': 'MS GO — Register, Stock & Delivery',
+    'app.brand': 'MS GO',
+    'app.subtitle': 'Register, Stock & Delivery',
+    'app.city': 'Kabul · Register, Stock & Delivery',
     'nav.express': 'Storefront',
     'nav.expressLabel': 'Storefront',
     'nav.pos': 'Register',

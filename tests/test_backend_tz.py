@@ -748,3 +748,396 @@ def test_single_store_role_isolation(client: TestClient):
     assert [s["id"] for s in cour_boot["stores"]] == [cour_sid]
     cour_orders = client.get("/api/express/orders", params={"store_id": cour_other}, headers=cour_headers).json()["orders"]
     assert all(o["store_id"] == cour_sid for o in cour_orders)
+
+
+def test_receipt_commission_labels_persistence_and_cloud_receipts_filters(client: TestClient):
+    """Receipts persist with commission rule labels and payment classification, and /api/cloud/receipts filters by date, status, and search."""
+    from datetime import datetime, timezone
+
+    op_headers = _login_headers(client, "operator@ashna.af")
+    owner_headers = _login_headers(client, "owner@ashna.af")
+
+    # 1. /api/cloud/overview includes 3-tier commission_rules
+    ov = client.get("/api/cloud/overview", headers=op_headers)
+    assert ov.status_code == 200
+    tiers = {r["tier"] for r in ov.json()["commission_rules"]}
+    assert tiers == {"welcome_free", "micro_under_50", "standard"}
+
+    # 2. Seeded store 1 already includes both paid receipts and an unpaid Nasiya receipt
+    today_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    seeded_unpaid = client.get(
+        "/api/cloud/receipts",
+        params={"store_id": 1, "payment_status": "unpaid"},
+        headers=owner_headers,
+    )
+    assert seeded_unpaid.status_code == 200, seeded_unpaid.text
+    su_data = seeded_unpaid.json()
+    assert su_data["summary"]["unpaid_count"] >= 1
+    assert any(r["nasiya_afn"] > 0 and r["payment_status"] == "unpaid" for r in su_data["receipts"])
+    assert any(r["nasiya_customer_name"] for r in su_data["receipts"])
+
+    # 3. Checkout micro (<50 AFN), standard paid, and partial (cash + nasiya) across dates
+    s1_prods = client.get("/api/pos/products", params={"store_id": 1}, headers=op_headers).json()["products"]
+    naan = next(p for p in s1_prods if p["barcode"] == "4601000001011")  # 30 AFN
+    tea = next(p for p in s1_prods if p["barcode"] == "8961000123456")   # 140 AFN
+    nasiya_cust = client.get("/api/pos/nasiya", params={"store_id": 1}, headers=op_headers).json()["customers"][0]
+
+    # Micro paid receipt on historical date 2026-11-10
+    r_micro = client.post(
+        "/api/pos/checkout",
+        json={
+            "store_id": 1,
+            "client_receipt_uuid": str(uuid.uuid4()),
+            "items": [{"product_id": naan["id"], "qty": 1}],
+            "payments": {"cash_afn": 50.0},
+            "created_at": "2026-11-10T09:15:00+00:00",
+        },
+        headers=op_headers,
+    )
+    assert r_micro.status_code == 200, r_micro.text
+    micro_rec = r_micro.json()["receipt"]
+    assert micro_rec["fee_tier"] == "micro_under_50"
+    assert micro_rec["fee_afn"] == 0.25
+    assert "0.25" in micro_rec["commission_rule_label"]
+    assert micro_rec["payment_status"] == "paid"
+    assert micro_rec["paid_afn"] == 30.0
+    assert micro_rec["unpaid_afn"] == 0.0
+
+    # Partial credit receipt (cash 40 + nasiya 100 = 140) on 2026-11-20
+    r_partial = client.post(
+        "/api/pos/checkout",
+        json={
+            "store_id": 1,
+            "client_receipt_uuid": str(uuid.uuid4()),
+            "items": [{"product_id": tea["id"], "qty": 1}],
+            "payments": {"cash_afn": 40.0, "nasiya_afn": 100.0},
+            "nasiya_customer_id": nasiya_cust["id"],
+            "created_at": "2026-11-20T12:30:00+00:00",
+        },
+        headers=op_headers,
+    )
+    assert r_partial.status_code == 200, r_partial.text
+    part_rec = r_partial.json()["receipt"]
+    assert part_rec["fee_tier"] == "standard"
+    assert "1.50" in part_rec["commission_rule_label"]
+    assert part_rec["payment_status"] == "partial"
+    assert part_rec["paid_afn"] == 40.0
+    assert part_rec["unpaid_afn"] == 100.0
+
+    # Welcome-free receipt on store 4 (485 free receipts remaining)
+    s4_prods = client.get("/api/pos/products", params={"store_id": 4}, headers=op_headers).json()["products"]
+    s4_naan = next(p for p in s4_prods if p["barcode"] == "4601000001011")
+    r_free = client.post(
+        "/api/pos/checkout",
+        json={
+            "store_id": 4,
+            "client_receipt_uuid": str(uuid.uuid4()),
+            "items": [{"product_id": s4_naan["id"], "qty": 2}],
+            "payments": {"cash_afn": 60.0},
+        },
+        headers=op_headers,
+    )
+    assert r_free.status_code == 200
+    assert r_free.json()["receipt"]["fee_tier"] == "welcome_free"
+    assert "0 ؋" in r_free.json()["receipt"]["commission_rule_label"]
+
+    # 4. GET /api/pos/receipts persists and returns enriched commission & payment fields
+    pos_list = client.get("/api/pos/receipts", params={"store_id": 1, "limit": 10}, headers=owner_headers)
+    assert pos_list.status_code == 200
+    pos_by_no = {r["receipt_no"]: r for r in pos_list.json()["receipts"]}
+    assert micro_rec["receipt_no"] in pos_by_no
+    assert pos_by_no[part_rec["receipt_no"]]["payment_status"] == "partial"
+    assert "1.50" in pos_by_no[part_rec["receipt_no"]]["commission_rule_label"]
+
+    # 5. Date range + paid/unpaid + Cyrillic search filtering in /api/cloud/receipts
+    nov_all = client.get(
+        "/api/cloud/receipts",
+        params={"store_id": 1, "date_from": "2026-11-01", "date_to": "2026-11-30"},
+        headers=op_headers,
+    ).json()
+    assert nov_all["summary"]["count"] == 2
+    assert nov_all["summary"]["paid_count"] == 1
+    assert nov_all["summary"]["unpaid_count"] == 1
+    assert nov_all["summary"]["total_sum_afn"] == 170.0
+    assert nov_all["summary"]["paid_sum_afn"] == 70.0
+    assert nov_all["summary"]["unpaid_sum_afn"] == 100.0
+    assert nov_all["summary"]["total_fee_afn"] == 1.75
+
+    nov_paid = client.get(
+        "/api/cloud/receipts",
+        params={"store_id": 1, "date_from": "2026-11-01", "date_to": "2026-11-30", "payment_status": "paid"},
+        headers=op_headers,
+    ).json()
+    assert [r["receipt_no"] for r in nov_paid["receipts"]] == [micro_rec["receipt_no"]]
+
+    nov_unpaid = client.get(
+        "/api/cloud/receipts",
+        params={"store_id": 1, "date_from": "2026-11-01", "date_to": "2026-11-30", "payment_status": "unpaid"},
+        headers=op_headers,
+    ).json()
+    assert [r["receipt_no"] for r in nov_unpaid["receipts"]] == [part_rec["receipt_no"]]
+
+    # Cyrillic text search across items_json
+    q_tea = client.get(
+        "/api/cloud/receipts",
+        params={"store_id": 1, "date_from": "2026-11-01", "date_to": "2026-11-30", "q": "кардамоном"},
+        headers=op_headers,
+    ).json()
+    assert [r["receipt_no"] for r in q_tea["receipts"]] == [part_rec["receipt_no"]]
+
+    # Today receipts remain intact & customer/courier are forbidden
+    today_res = client.get(
+        "/api/cloud/receipts",
+        params={"store_id": 1, "date_from": today_utc, "date_to": today_utc},
+        headers=op_headers,
+    )
+    assert today_res.status_code == 200
+    assert today_res.json()["summary"]["count"] >= 3
+
+    cust_headers = _login_headers(client, "customer@ashna.af")
+    cour_headers = _login_headers(client, "courier@ashna.af")
+    assert client.get("/api/cloud/receipts", headers=cust_headers).status_code == 403
+    assert client.get("/api/cloud/receipts", headers=cour_headers).status_code == 403
+
+
+def test_cloud_finance_staff_crud_net_profit_and_owner_isolation(client: TestClient):
+    """Verify /api/cloud/finance aggregation, staff/expense CRUD, net_profit_afn formula, RBAC & single-store owner isolation."""
+    op_headers = _login_headers(client, "operator@ashna.af")
+    owner_headers = _login_headers(client, "owner@ashna.af")
+    cashier_headers = _login_headers(client, "cashier@ashna.af")
+    cust_headers = _login_headers(client, "customer@ashna.af")
+    cour_headers = _login_headers(client, "courier@ashna.af")
+
+    # 1. RBAC: cashier, customer, courier cannot access finance or staff/expense mutations
+    for forbidden_h in (cashier_headers, cust_headers, cour_headers):
+        assert client.get("/api/cloud/finance", headers=forbidden_h).status_code == 403
+        assert client.post(
+            "/api/cloud/staff",
+            json={"full_name": "Тест", "monthly_salary_afn": 1000},
+            headers=forbidden_h,
+        ).status_code == 403
+
+    # 2. Seeded finance overview for store 1 contains realistic staff & expenses
+    fin0 = client.get("/api/cloud/finance", params={"store_id": 1}, headers=owner_headers)
+    assert fin0.status_code == 200, fin0.text
+    f0 = fin0.json()
+    assert f0["store_id"] == 1
+    assert len(f0["staff"]) >= 2
+    assert len(f0["expenses"]) >= 3
+    assert f0["summary"]["monthly_payroll_afn"] > 0
+    assert {r["tier"] for r in f0["commission_rules"]} == {"welcome_free", "micro_under_50", "standard"}
+
+    # 3. Create isolated date window (2026-10-01 .. 2026-10-31) to verify exact net_profit_afn formula
+    s1_prods = client.get("/api/pos/products", params={"store_id": 1}, headers=owner_headers).json()["products"]
+    tea = next(p for p in s1_prods if p["barcode"] == "8961000123456")  # 140 AFN
+    nasiya_cust = client.get("/api/pos/nasiya", params={"store_id": 1}, headers=owner_headers).json()["customers"][0]
+
+    # Stock purchase on 2026-10-11 (total_afn = 400.0) + fallback purchase (total_afn = 0 -> qty * unit_cost_afn = 150.0)
+    from app.db import connect, transaction
+    s_paid = client.post(
+        "/api/pos/checkout",
+        json={
+            "store_id": 1,
+            "client_receipt_uuid": str(uuid.uuid4()),
+            "items": [{"product_id": tea["id"], "qty": 10}],
+            "payments": {"cash_afn": 1400.0},
+            "created_at": "2026-10-10T10:00:00+00:00",
+        },
+        headers=owner_headers,
+    )
+    assert s_paid.status_code == 200
+
+    # Sale 2: credit Nasiya 2 * 140 = 280 AFN unpaid (fee 1.5 AFN)
+    s_nasiya = client.post(
+        "/api/pos/checkout",
+        json={
+            "store_id": 1,
+            "client_receipt_uuid": str(uuid.uuid4()),
+            "items": [{"product_id": tea["id"], "qty": 2}],
+            "payments": {"nasiya_afn": 280.0},
+            "nasiya_customer_id": nasiya_cust["id"],
+            "created_at": "2026-10-12T10:00:00+00:00",
+        },
+        headers=owner_headers,
+    )
+    assert s_nasiya.status_code == 200
+
+    # Stock purchases in October window (explicit total_afn + zero-total item cost fallback)
+    with connect() as db:
+        with transaction(db):
+            db.execute(
+                """INSERT INTO stock_transfers(
+                    transfer_no, invoice_type, from_location, supplier_name, to_store_id,
+                    status, items_json, total_afn, created_at, received_at
+                ) VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    "INC-OCT-001", "purchase", "Мандави", "Поставщик Кабул", 1,
+                    "received", json.dumps([{"name": "Чай", "qty": 4, "unit_cost_afn": 100.0}]),
+                    400.0, "2026-10-11T08:00:00+00:00", "2026-10-11T08:00:00+00:00",
+                ),
+            )
+            db.execute(
+                """INSERT INTO stock_transfers(
+                    transfer_no, invoice_type, from_location, supplier_name, to_store_id,
+                    status, items_json, total_afn, created_at, received_at
+                ) VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    "TRF-OCT-002", "transfer", "Мандави", "", 1,
+                    "received", json.dumps([{"name": "Сахар", "qty": 3, "unit_cost_afn": 50.0}]),
+                    0.0, "2026-10-13T08:00:00+00:00", "2026-10-13T08:00:00+00:00",
+                ),
+            )
+
+    # Add new staff member to store 1, patch salary, then record salary & transport expenses in October
+    st_create = client.post(
+        "/api/cloud/staff",
+        json={
+            "store_id": 1,
+            "full_name": "Рахим Наджиби",
+            "role_title": "Кассир-контролёр",
+            "phone": "+93700778899",
+            "monthly_salary_afn": 15000.0,
+            "hired_at": "2026-10-01",
+            "notes": "Вторая смена",
+        },
+        headers=owner_headers,
+    )
+    assert st_create.status_code == 200, st_create.text
+    new_staff = st_create.json()["staff"]
+    assert new_staff["store_id"] == 1
+    assert new_staff["monthly_salary_afn"] == 15000.0
+
+    st_patch = client.patch(
+        f"/api/cloud/staff/{new_staff['id']}",
+        json={"monthly_salary_afn": 16500.0, "role_title": "Старший кассир"},
+        headers=owner_headers,
+    )
+    assert st_patch.status_code == 200
+    assert st_patch.json()["staff"]["monthly_salary_afn"] == 16500.0
+
+    exp_sal = client.post(
+        "/api/cloud/staff-expenses",
+        json={
+            "store_id": 1,
+            "staff_id": new_staff["id"],
+            "category": "salary",
+            "amount_afn": 300.0,
+            "note": "Оклад октябрь",
+            "expense_date": "2026-10-15",
+        },
+        headers=owner_headers,
+    )
+    assert exp_sal.status_code == 200, exp_sal.text
+    assert exp_sal.json()["expense"]["staff_name"] == "Рахим Наджиби"
+
+    exp_tr = client.post(
+        "/api/cloud/staff-expenses",
+        json={
+            "store_id": 1,
+            "category": "transport",
+            "amount_afn": 150.0,
+            "note": "Доставка Мандави",
+            "expense_date": "2026-10-16",
+        },
+        headers=owner_headers,
+    )
+    assert exp_tr.status_code == 200, exp_tr.text
+
+    fin_oct = client.get(
+        "/api/cloud/finance",
+        params={"store_id": 1, "date_from": "2026-10-01", "date_to": "2026-10-31"},
+        headers=owner_headers,
+    )
+    assert fin_oct.status_code == 200, fin_oct.text
+    s = fin_oct.json()["summary"]
+    assert s["receipts_count"] == 2
+    assert s["total_revenue_afn"] == 1680.0
+    assert s["paid_revenue_afn"] == 1400.0
+    assert s["unpaid_nasiya_afn"] == 280.0
+    assert s["total_commission_afn"] == 3.0
+    assert s["total_purchases_afn"] == 550.0
+    assert s["purchases_count"] == 2
+    assert s["salary_paid_afn"] == 300.0
+    assert s["other_expenses_afn"] == 150.0
+    assert s["total_staff_expenses_afn"] == 450.0
+    # net_profit_afn = paid_revenue(1400) - purchases(550) - staff_expenses(450) - commission(3) = 397.0
+    assert s["net_profit_afn"] == pytest.approx(397.0, abs=0.01)
+    # accrual_profit_afn = total_revenue(1680) - purchases(550) - staff_expenses(450) - commission(3) = 677.0
+    assert s["accrual_profit_afn"] == pytest.approx(677.0, abs=0.01)
+
+    # Delete transport expense & soft-deactivate new staff -> totals update accordingly
+    del_exp = client.delete(f"/api/cloud/staff-expenses/{exp_tr.json()['expense']['id']}", headers=owner_headers)
+    assert del_exp.status_code == 200
+    del_staff = client.delete(f"/api/cloud/staff/{new_staff['id']}", headers=owner_headers)
+    assert del_staff.status_code == 200
+    assert del_staff.json()["staff"]["active"] == 0
+
+    fin_oct2 = client.get(
+        "/api/cloud/finance",
+        params={"store_id": 1, "date_from": "2026-10-01", "date_to": "2026-10-31"},
+        headers=owner_headers,
+    ).json()
+    assert all(m["id"] != new_staff["id"] for m in fin_oct2["staff"])
+    assert fin_oct2["summary"]["total_staff_expenses_afn"] == 300.0
+    assert fin_oct2["summary"]["net_profit_afn"] == pytest.approx(547.0, abs=0.01)
+
+    # 4. Single-store owner isolation: owner (store_id=1) cannot read or mutate store 2 finance/staff/expenses
+    fin_s2_as_op = client.get("/api/cloud/finance", params={"store_id": 2}, headers=op_headers).json()
+    assert fin_s2_as_op["store_id"] == 2
+    s2_staff = fin_s2_as_op["staff"][0]
+    s2_exp = fin_s2_as_op["expenses"][0]
+
+    # Asking for store_id=2 as owner(store_id=1) still scopes strictly to store 1
+    fin_s2_as_owner = client.get("/api/cloud/finance", params={"store_id": 2}, headers=owner_headers).json()
+    assert fin_s2_as_owner["store_id"] == 1
+    assert all(m["store_id"] == 1 for m in fin_s2_as_owner["staff"])
+
+    # Owner attempting POST staff with store_id=2 is pinned to store 1 (never leaks to store 2)
+    forced_staff = client.post(
+        "/api/cloud/staff",
+        json={"store_id": 2, "full_name": "Изоляция Тест", "monthly_salary_afn": 10000.0},
+        headers=owner_headers,
+    )
+    assert forced_staff.status_code == 200
+    assert forced_staff.json()["staff"]["store_id"] == 1
+
+    # Owner cannot PATCH/DELETE store 2 staff, attach expense to store 2 staff, or DELETE store 2 expense
+    assert client.patch(f"/api/cloud/staff/{s2_staff['id']}", json={"monthly_salary_afn": 999}, headers=owner_headers).status_code == 403
+    assert client.delete(f"/api/cloud/staff/{s2_staff['id']}", headers=owner_headers).status_code == 403
+    assert client.post(
+        "/api/cloud/staff-expenses",
+        json={"store_id": 1, "staff_id": s2_staff["id"], "category": "salary", "amount_afn": 100.0},
+        headers=owner_headers,
+    ).status_code == 403
+    assert client.delete(f"/api/cloud/staff-expenses/{s2_exp['id']}", headers=owner_headers).status_code == 403
+
+    # Also verify receipts isolation for owner requesting store_id=2
+    rec_s2_as_owner = client.get("/api/cloud/receipts", params={"store_id": 2}, headers=owner_headers).json()
+    assert all(r["store_id"] == 1 for r in rec_s2_as_owner["receipts"])
+
+
+def test_legacy_sqlite_migration_adds_staff_tables_idempotently(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Existing SQLite databases without staff_members/staff_expenses upgrade seamlessly without losing data."""
+    from app.db import connect, ensure_initialized
+
+    legacy_db = tmp_path / "legacy_render.sqlite3"
+    monkeypatch.setenv("ASHNA_DB_PATH", str(legacy_db))
+
+    # Build a full DB first, then simulate pre-migration state by dropping staff tables
+    with connect() as db:
+        ensure_initialized(db)
+        db.execute("DROP TABLE staff_expenses")
+        db.execute("DROP TABLE staff_members")
+        db.commit()
+        existing_receipts = db.execute("SELECT COUNT(*) FROM receipts").fetchone()[0]
+        assert existing_receipts >= 5
+
+    # Re-opening via TestClient triggers ensure_initialized -> _ensure_migrations
+    with TestClient(app) as c:
+        op_headers = _login_headers(c, "operator@ashna.af")
+        fin = c.get("/api/cloud/finance", headers=op_headers)
+        assert fin.status_code == 200, fin.text
+        data = fin.json()
+        assert len(data["staff"]) >= 8  # Seeded across stores 1..4
+        assert len(data["expenses"]) >= 12
+        assert data["summary"]["receipts_count"] == existing_receipts

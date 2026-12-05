@@ -58,14 +58,7 @@ export function PosWorkspace(props) {
   const [nasiyaCustomers, setNasiyaCustomers] = useState([]);
 
   const activeStore = useMemo(() => {
-    const fallbackName =
-      lang === 'en'
-        ? 'TezMarket'
-        : lang === 'fa'
-          ? 'تیزمارکیت'
-          : lang === 'ps'
-            ? 'تیزمارکیټ'
-            : 'ТезМаркет';
+    const fallbackName = 'MS GO';
     return (
       stores.find((s) => Number(s.id) === Number(activeStoreId)) ||
       bootstrapData?.active_store ||

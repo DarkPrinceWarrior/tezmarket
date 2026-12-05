@@ -1,4 +1,4 @@
-// TezMarket — 4-language (RU / دری / پښتو / EN) localization, Kabul Nahias & catalog categories
+// MS GO — 4-language (RU / دری / پښتو / EN) localization, Kabul Nahias & catalog categories
 
 export const KABUL_NAHIAS = [
   {
@@ -404,7 +404,7 @@ export const EXPRESS_COPY = {
     noResults: 'Ничего не найдено по этому фильтру',
     resetFilters: 'Сбросить фильтры',
     backCatalog: 'Назад в каталог',
-    halalCert: 'Халяль · ТезМаркет',
+    halalCert: 'Халяль · MS GO',
     afdaCert: 'AFDA · Проверено',
     thermobox65: 'Термобокс 65 °C',
     addonsTitle: 'Добавить в 1 тап',
@@ -480,13 +480,13 @@ export const EXPRESS_COPY = {
     openInPosBtn: 'Открыть в кассе',
     openInCourierBtn: 'Открыть у курьера',
     refreshStatus: 'Обновить',
-    profileTitle: 'Мои заказы · ТезМаркет',
+    profileTitle: 'Мои заказы · MS GO',
     langSection: 'Язык',
     savedLandmarks: 'Сохранённые адреса',
     ordersHistory: 'История заказов',
     noOrdersYet: 'Пока нет заказов',
-    b2bTitle: 'Корпоративное питание ТезМаркет',
-    b2bSub: 'Синхронизировано с модулем персонала ТезМаркет',
+    b2bTitle: 'Корпоративное питание MS GO',
+    b2bSub: 'Синхронизировано с модулем персонала MS GO',
     ussdModalTitle: 'USSD *580# · Офлайн-заказ',
     ussdSend: 'Отправить',
     ussdReset: 'Сбросить *580#',
@@ -544,7 +544,7 @@ export const EXPRESS_COPY = {
     noResults: 'محصولی با این مشخصات یافت نشد',
     resetFilters: 'پاک کردن فیلترها',
     backCatalog: 'بازگشت به کاتالوگ',
-    halalCert: 'حلال · تیزمارکیت',
+    halalCert: 'حلال · MS GO',
     afdaCert: 'AFDA · تاییدشده',
     thermobox65: 'ترموباکس ۶۵ درجه',
     addonsTitle: 'افزودن فوری',
@@ -620,13 +620,13 @@ export const EXPRESS_COPY = {
     openInPosBtn: 'باز کردن در صندوق',
     openInCourierBtn: 'باز کردن در صفحه پیک',
     refreshStatus: 'به‌روزرسانی',
-    profileTitle: 'سفارش‌های من · تیزمارکیت',
+    profileTitle: 'سفارش‌های من · MS GO',
     langSection: 'زبان',
     savedLandmarks: 'آدرس‌های ذخیره‌شده',
     ordersHistory: 'تاریخچه سفارش‌ها',
     noOrdersYet: 'هنوز سفارشی ثبت نشده است',
-    b2bTitle: 'تغذیه سازمانی تیزمارکیت',
-    b2bSub: 'متصل به بخش کارمندان تیزمارکیت',
+    b2bTitle: 'تغذیه سازمانی MS GO',
+    b2bSub: 'متصل به بخش کارمندان MS GO',
     ussdModalTitle: 'USSD *580# · سفارش آفلاین',
     ussdSend: 'ارسال',
     ussdReset: 'شماره‌گیری مجدد *580#',
@@ -684,7 +684,7 @@ export const EXPRESS_COPY = {
     noResults: 'کوم توکی ونه موندل شو',
     resetFilters: 'فلټرونه پاک کړئ',
     backCatalog: 'بېرته کتلاګ ته',
-    halalCert: 'حلال · تیزمارکیټ',
+    halalCert: 'حلال · MS GO',
     afdaCert: 'AFDA · تایید شوی',
     thermobox65: 'ترموباکس ۶۵ درجې',
     addonsTitle: 'په یو کلک زیات کړئ',
@@ -760,13 +760,13 @@ export const EXPRESS_COPY = {
     openInPosBtn: 'په صندوق کې خلاص کړئ',
     openInCourierBtn: 'د ډرایور په صفحه کې',
     refreshStatus: 'تازه کول',
-    profileTitle: 'زما امرونه · تیزمارکیټ',
+    profileTitle: 'زما امرونه · MS GO',
     langSection: 'ژبه',
     savedLandmarks: 'خوندي شوي پتې',
     ordersHistory: 'د امرونو تاریخچه',
     noOrdersYet: 'تر اوسه کوم امر نشته',
-    b2bTitle: 'د تیزمارکیټ B2B کارکوونکو خواړه',
-    b2bSub: 'د تیزمارکیټ له کارکوونکو سره تړلی',
+    b2bTitle: 'د MS GO B2B کارکوونکو خواړه',
+    b2bSub: 'د MS GO له کارکوونکو سره تړلی',
     ussdModalTitle: 'USSD *580# · آفلاین امر',
     ussdSend: 'لېږل',
     ussdReset: 'بیا *580# ډایل کړئ',
@@ -824,7 +824,7 @@ export const EXPRESS_COPY = {
     noResults: 'No matching items found',
     resetFilters: 'Reset filters',
     backCatalog: 'Back to catalog',
-    halalCert: 'Halal · TezMarket',
+    halalCert: 'Halal · MS GO',
     afdaCert: 'AFDA · Verified',
     thermobox65: '65 °C Thermobox',
     addonsTitle: '1-Tap Add-ons',
@@ -900,13 +900,13 @@ export const EXPRESS_COPY = {
     openInPosBtn: 'Open in POS',
     openInCourierBtn: 'Open in Courier',
     refreshStatus: 'Refresh',
-    profileTitle: 'My Orders · TezMarket',
+    profileTitle: 'My Orders · MS GO',
     langSection: 'Language',
     savedLandmarks: 'Saved Addresses',
     ordersHistory: 'Order History',
     noOrdersYet: 'No orders yet',
-    b2bTitle: 'TezMarket B2B Staff Meals',
-    b2bSub: 'Connected to TezMarket staff module',
+    b2bTitle: 'MS GO B2B Staff Meals',
+    b2bSub: 'Connected to MS GO staff module',
     ussdModalTitle: 'USSD *580# · Offline Order',
     ussdSend: 'Send',
     ussdReset: 'Redial *580#',
@@ -972,7 +972,7 @@ export function formatUnitLabel(unit, lang) {
   return entry[lang] || entry.ru;
 }
 
-export function getInitials(name, fallback = 'ТМ') {
+export function getInitials(name, fallback = 'MS') {
   const parts = String(name || '')
     .trim()
     .split(/\s+/)

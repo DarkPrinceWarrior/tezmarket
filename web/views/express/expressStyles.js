@@ -1,4 +1,4 @@
-// Scoped TezMarket Express CSS — 2026 Carbon & Coral Studio Commerce System (RTL/LTR logical properties)
+// Scoped MS GO Express CSS — 2026 Carbon & Coral Studio Commerce System (RTL/LTR logical properties)
 
 export const EXPRESS_SCOPED_CSS = `
 .ax-root {
@@ -1642,7 +1642,7 @@ export const EXPRESS_SCOPED_CSS = `
   padding-top: 2px;
 }
 
-/* 2026 StepperPill inside TezMarket Express (38px height, #F3F4F7 -> #FF335F Coral active) */
+/* 2026 StepperPill inside MS GO Express (38px height, #F3F4F7 -> #FF335F Coral active) */
 .ax-root .stepper-pill {
   box-sizing: border-box;
   width: 100%;

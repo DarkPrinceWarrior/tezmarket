@@ -23,13 +23,13 @@ function SignalIcon() {
 
 const DEFAULT_SCREENS = {
   ru:
-    'TEZMARKET *580#\n1. Быстрый заказ: Наан + Чай (120 AFN)\n2. Повторить прошлый заказ (405 AFN)\n3. Проверить статус заказа\n4. Подтвердить код HesabPay OTP',
+    'MS GO *580#\n1. Быстрый заказ: Наан + Чай (120 AFN)\n2. Повторить прошлый заказ (405 AFN)\n3. Проверить статус заказа\n4. Подтвердить код HesabPay OTP',
   fa:
-    'TEZMARKET *580#\n1. سفارش فوری: نان + چای هل‌دار (120 AFN)\n2. تکرار آخرین سفارش (405 AFN)\n3. بررسی وضعیت سفارش فعال\n4. تایید کد HesabPay OTP',
+    'MS GO *580#\n1. سفارش فوری: نان + چای هل‌دار (120 AFN)\n2. تکرار آخرین سفارش (405 AFN)\n3. بررسی وضعیت سفارش فعال\n4. تایید کد HesabPay OTP',
   ps:
-    'TEZMARKET *580#\n1. چټک امر: نان + شین چای (120 AFN)\n2. وروستی امر تکرار کړئ (405 AFN)\n3. د فعال امر حالت وګورئ\n4. د HesabPay OTP تایید کړئ',
+    'MS GO *580#\n1. چټک امر: نان + شین چای (120 AFN)\n2. وروستی امر تکرار کړئ (405 AFN)\n3. د فعال امر حالت وګورئ\n4. د HesabPay OTP تایید کړئ',
   en:
-    'TEZMARKET *580#\n1. Fast Naan + Cardamom Tea (120 AFN)\n2. Repeat Last Order (405 AFN)\n3. Check Active Order Status\n4. Confirm HesabPay OTP',
+    'MS GO *580#\n1. Fast Naan + Cardamom Tea (120 AFN)\n2. Repeat Last Order (405 AFN)\n3. Check Active Order Status\n4. Confirm HesabPay OTP',
 };
 
 const USSD_TITLE_SUFFIX = {

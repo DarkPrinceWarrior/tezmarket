@@ -526,7 +526,7 @@ export function CartCheckoutDrawer({
                 <div className="ax-co-qr-info">
                   <span className="ax-co-qr-hint">{L.qrHint}</span>
                   <code className="ax-co-qr-code" dir="ltr">
-                    HESABPAY:TEZMARKET-KBL:{totalAfn}:AFN
+                    HESABPAY:MS-GO-KBL:{totalAfn}:AFN
                   </code>
                   <button
                     type="button"

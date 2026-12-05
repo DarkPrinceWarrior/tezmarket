@@ -1,11 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   apiFetch,
   formatAfn,
   formatDualDate,
   formatUsd,
   getAuthToken,
-  normalizeDigits,
   pickLocalized,
   toPersianDigits,
 } from '../../api.js';
@@ -13,29 +12,32 @@ import {
   Badge,
   DataCard,
   DataCardList,
-  DropdownSelect,
   EmptyState,
-  Modal,
   PageHeader,
   Segmented,
   StatStrip,
 } from '../../components/SharedUI.jsx';
 import { getNahiaName } from '../express/expressLocale.js';
+import { CloudReceiptsTab } from './CloudReceiptsTab.jsx';
+import { CloudWalletTab } from './CloudWalletTab.jsx';
 import { createPosT } from './posLocale.js';
 
+const MONO_FONT = "var(--font-mono, 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace)";
+const EMPTY_STORES = [];
+
 const CHART_COLORS = {
-  cobaltStart: 'var(--ink, #111318)',
-  cobalt: 'var(--ink, #111318)',
-  cobaltTrend: 'var(--brand-accent, #FF335F)',
-  violet: 'var(--muted, #666C7A)',
-  sky: 'var(--ink, #111318)',
-  rose: 'var(--danger, #E11D48)',
-  grid: 'var(--line-subtle, #EEF0F4)',
-  baseline: 'var(--line, #E4E7EC)',
-  track: 'var(--line-subtle, #EEF0F4)',
-  tick: 'var(--muted, #666C7A)',
-  label: 'var(--ink, #111318)',
-  value: 'var(--ink, #111318)',
+  cobaltStart: 'var(--ink, #0E0F12)',
+  cobalt: 'var(--ink, #0E0F12)',
+  cobaltTrend: 'var(--brand-accent, #B23E25)',
+  violet: 'var(--muted, #5A5E66)',
+  sky: 'var(--ink, #0E0F12)',
+  rose: 'var(--danger, #B5262C)',
+  grid: 'var(--line-subtle, #E7E5DF)',
+  baseline: 'var(--line, #DCDAD4)',
+  track: 'var(--line-subtle, #E7E5DF)',
+  tick: 'var(--muted, #5A5E66)',
+  label: 'var(--ink, #0E0F12)',
+  value: 'var(--ink, #0E0F12)',
 };
 
 const SCALE_PROJECTIONS = [
@@ -48,19 +50,17 @@ const SCALE_PROJECTIONS = [
 const CLOUD_COPY = {
   ru: {
     heroTitle: 'Аналитика',
-    storeLabel: 'Точка',
     quarterLabel: 'Квартал',
     downloadExcelBtn: 'Отчёт ARD (.xlsx)',
-    ledgerGmv: 'Выручка сети',
-    ledgerFee: 'Комиссия',
-    ledgerScanners: 'Активные сканеры',
-    ledgerDeposits: 'Залоги',
+    ledgerGmv: 'Общая выручка',
+    ledgerFee: 'Комиссия платформы',
+    ledgerReceiptsCount: 'Проведено чеков',
+    ledgerStores: 'Точки',
     tabOverview: 'Обзор',
-    tabScanners: 'Сканеры',
-    tabWallets: 'Кошельки',
+    tabReceipts: 'Чеки',
+    tabWallets: 'Кошелёк',
     tabAudit: 'Аудит',
     tabTax: 'Налоги',
-    ledgerStores: 'Точки в сети',
     chartSwitchLabel: 'График',
     chartTabPayback: 'Окупаемость',
     chartTabScale: 'Масштаб',
@@ -72,8 +72,8 @@ const CLOUD_COPY = {
     colBarcode: 'Штрихкод',
     crumbs: {
       overview: 'Обзор',
-      scanners: 'Сканеры',
-      wallets: 'Кошельки',
+      receipts: 'Чеки',
+      wallets: 'Кошелёк',
       audit: 'Аудит',
       tax: 'Налоги',
     },
@@ -81,16 +81,38 @@ const CLOUD_COPY = {
     blockedTitle: 'Доступ ограничен для роли Кассир / Покупатель',
     blockedSub: 'Выберите роль Оператор, Владелец или Полевой агент.',
 
-    // Tab 1: Overview (2 clean cards)
+    commissionRulesTitle: 'Правила расчёта комиссии',
+    commissionRulesSub: 'Прозрачная поштучная тарификация без процента с оборота',
+    commissionRulesFallback: [
+      {
+        tier: 'welcome_free',
+        title: 'Приветственный пакет (500 чеков)',
+        fee: '0 ؋',
+        desc: 'Первые 500 чеков для новой точки бесплатно',
+      },
+      {
+        tier: 'micro_under_50',
+        title: 'Микропокупка (< 50 ؋)',
+        fee: '0.25 ؋',
+        desc: 'Фиксированная микрокомиссия на мелкие чеки',
+      },
+      {
+        tier: 'standard',
+        title: 'Стандартный чек (≥ 50 ؋)',
+        fee: '1.50 ؋',
+        desc: 'Фиксированная комиссия с покупки независимо от суммы',
+      },
+    ],
+
     paybackChartTitle: 'Прогноз окупаемости точки (30 дней)',
-    paybackChartSub: 'Модель: расчётная комиссия 1 подключённой точки (؋) против залога $20',
+    paybackChartSub: 'Модель: расчётная комиссия 1 подключённой точки (؋) против стартового порога $20',
     legendCommission: 'Расчётная комиссия',
-    legendDeposit: 'Залог $20 (1 325 ؋)',
+    legendDeposit: 'Порог $20 (1 325 ؋)',
     dayPrefix: 'Д',
     scaleChartTitle: 'Потенциал масштабирования сети',
     scaleChartSub: 'Модель: прогноз ежемесячной выручки при росте числа точек',
     legendScaleRev: 'Прогноз выручки',
-    legendScaleCapex: 'Капекс сканеров ($20)',
+    legendScaleCapex: 'Стартовый капекс ($20)',
     stageNames: {
       s50: '50 точек',
       s100: '100 точек',
@@ -99,54 +121,9 @@ const CLOUD_COPY = {
     },
     perMonthSuffix: '/ мес',
 
-    // Tab 2: Scanners
-    scannersToolbarTitle: 'Реестр сканеров XB-8505',
-    searchScannersPh: 'Поиск по серийному номеру или точке…',
-    filterAll: 'Все',
-    filterActive: 'В работе',
-    filterWarehouse: 'На складе',
-    assignPointBtn: 'Назначить точку',
-    colSerialNo: 'Серийный номер',
-    colPoint: 'Точка',
-    colTariff: 'Тариф',
-    colDepositAmount: 'Залог',
-    colStatus: 'Статус',
-    colActions: 'Действия',
-    statusActive: 'В работе',
-    statusWarehouse: 'На складе',
-    statusDamaged: 'Ремонт',
-    tariffDeposit50: 'Залог 50% ($20)',
-    tariffAnchorZero: 'Промо ($0)',
-    tariffInStock: 'На складе',
-    tariffReturned: 'Возвращён',
-    assignModalTitle: 'Назначить сканер точке',
-    assignModalSub: 'Передача оборудования и оформление акта',
-    scannerSelectLabel: 'Серийный номер XB-8505',
-    tariffSelectLabel: 'Тариф залога',
-    actBtnShort: 'Акт',
-    returnDepositBase: 'Вернуть',
-    returnToStock: 'Вернуть на склад',
-    returnDamagedShort: 'В ремонт',
-    emptyScannersSub: 'По выбранному фильтру сканеров не найдено.',
-
-    // Tab 3: Wallets
-    agentBoardTitle: 'Лимит полевого агента',
-    topupLimitBtn: '+ Пополнить',
-    topupRowBtn: '+ Пополнить',
-    agentColLimit: 'Лимит агента',
-    agentColUsed: 'Использовано',
-    agentColAvail: 'Доступно',
-    walletsSearchPh: 'Поиск точки или нахии…',
-    colWelcomePack: 'Пакет 500 чеков',
     onlineLabel: 'В сети',
     offlineLabel: 'Офлайн',
-    topupMethodLabel: 'Канал пополнения',
-    topupAmountLabel: 'Сумма (؋ AFN)',
-    methodFieldAgent: 'Полевой агент',
-    availShort: 'доступно',
-    emptyWalletsSub: 'По поисковому запросу точек не найдено.',
 
-    // Tab 4: Audit
     verifyShaBtn: 'Проверить цепь SHA-256',
     hashVerifiedOk: 'Цепь SHA-256 целостна',
     hashVerifiedFail: 'Нарушение цепи на чеке №',
@@ -157,7 +134,7 @@ const CLOUD_COPY = {
     emptyVoidsSub: 'Событий отмен и блокировок не найдено.',
     channels: {
       pos: 'Касса POS',
-      express: 'ТезМаркет',
+      express: 'MS GO',
       ussd: 'USSD *580#',
       offline_sync: 'Офлайн',
     },
@@ -170,53 +147,38 @@ const CLOUD_COPY = {
       cancelled_scanned_cart: 'Сброс чека',
     },
 
-    // Tab 5: Taxes
     taxBoardTitle: 'Декларация 4% БРТ (ARD)',
     taxColTaxable: 'Облагаемая выручка',
     taxColExempt: 'Льгота CIT 10%',
     taxColBrtDue: 'Налог 4% БРТ',
     taxBreakdownTitle: 'Расчёт по торговым точкам',
-    colTin: 'ИНН (TIN)',
     colBrtRate: 'Ставка',
     colReceipts: 'Чеков',
     colGrossRev: 'Выручка',
-    colCit10: 'CIT 10%',
     colBrtTax: 'БРТ',
     colTotalArd: 'К уплате (БРТ + CIT)',
+    colActions: 'Действия',
     brtTiers: {
       exempt_2m: '0% (< 2 млн ؋)',
       small_03: '0,3% БРТ',
       company_4: '4% БРТ',
     },
     xlsxShortBtn: 'Excel',
-
-    // Handover Act
-    actHeaderRu: 'АКТ ПРИЁМА-ПЕРЕДАЧИ ОБОРУДОВАНИЯ ТЕЗМАРКЕТ',
-    actHeaderFa: 'سند تحویل اسکنر تیزمارکیت',
-    actModelLabel: 'Модель / مدل',
-    actSerialLabel: 'Серийный номер / نمبر سریال',
-    actStoreLabel: 'Торговая точка / فروشگاه',
-    actTermsLabel: 'Условия залога / ضمانت',
-    actNoteRu: 'Владелец точки обязуется бережно эксплуатировать сканер XB-8505. При возврате исправного устройства 100% залога ($20 / 1 325 ؋) возвращается на месте.',
-    actSignBrand: 'Представитель ТезМаркет:',
-    actSignPartner: 'Партнёр (точка):',
   },
 
   fa: {
     heroTitle: 'آمار و شبکه',
-    storeLabel: 'شعبه',
     quarterLabel: 'ربع سال',
     downloadExcelBtn: 'گزارش مالیاتی ARD (.xlsx)',
-    ledgerGmv: 'فروش کل شبکه',
-    ledgerFee: 'کمیسیون',
-    ledgerScanners: 'اسکنرهای فعال',
-    ledgerDeposits: 'ضمانت‌ها',
+    ledgerGmv: 'درآمد کل',
+    ledgerFee: 'کمیسیون پلتفرم',
+    ledgerReceiptsCount: 'بل‌های ثبت‌شده',
+    ledgerStores: 'شعبه‌ها',
     tabOverview: 'نمای کلی',
-    tabScanners: 'اسکنرها',
-    tabWallets: 'کیف‌پول‌ها',
+    tabReceipts: 'بل‌ها',
+    tabWallets: 'کیف‌پول',
     tabAudit: 'تفتیش',
     tabTax: 'مالیات',
-    ledgerStores: 'فروشگاه‌های آنلاین',
     chartSwitchLabel: 'نمودار',
     chartTabPayback: 'بازگشت سرمایه',
     chartTabScale: 'گسترش',
@@ -228,8 +190,8 @@ const CLOUD_COPY = {
     colBarcode: 'بارکد',
     crumbs: {
       overview: 'نمای کلی',
-      scanners: 'اسکنرها',
-      wallets: 'کیف‌پول‌ها',
+      receipts: 'بل‌ها',
+      wallets: 'کیف‌پول',
       audit: 'تفتیش',
       tax: 'مالیات',
     },
@@ -237,15 +199,38 @@ const CLOUD_COPY = {
     blockedTitle: 'دسترسی برای نقش صندوقدار / مشتری محدود است',
     blockedSub: 'نقش اپراتور، مالک یا نماینده ساحوی را انتخاب کنید.',
 
+    commissionRulesTitle: 'قوانین محاسبه کمیسیون',
+    commissionRulesSub: 'تعرفه ثابت به ازای هر بل بدون فیصدی از فروش',
+    commissionRulesFallback: [
+      {
+        tier: 'welcome_free',
+        title: 'بسته خوش‌آمدگویی (۵۰۰ بل)',
+        fee: '۰ ؋',
+        desc: '۵۰۰ بل اول برای شعبه جدید رایگان است',
+      },
+      {
+        tier: 'micro_under_50',
+        title: 'خرید خرد (< ۵۰ ؋)',
+        fee: '۰٫۲۵ ؋',
+        desc: 'کمیسیون ثابت برای خریدهای کوچک',
+      },
+      {
+        tier: 'standard',
+        title: 'بل استاندارد (≥ ۵۰ ؋)',
+        fee: '۱٫۵۰ ؋',
+        desc: 'کمیسیون ثابت از هر خرید صرف‌نظر از مبلغ',
+      },
+    ],
+
     paybackChartTitle: 'پیش‌بینی بازگشت سرمایه نقطه (۳۰ روز)',
-    paybackChartSub: 'مدل: کمیسیون تخمینی ۱ شعبه فعال (؋) در برابر ضمانت \u2066$20\u2069',
+    paybackChartSub: 'مدل: کمیسیون تخمینی ۱ شعبه فعال (؋) در برابر معیار \u2066$20\u2069',
     legendCommission: 'کمیسیون تخمینی',
-    legendDeposit: 'ضمانت \u2066$20\u2069 (۱٬۳۲۵ ؋)',
+    legendDeposit: 'معیار \u2066$20\u2069 (۱٬۳۲۵ ؋)',
     dayPrefix: 'ر',
     scaleChartTitle: 'پتانسیل گسترش شبکه',
     scaleChartSub: 'مدل: پیش‌بینی درآمد ماهانه با افزایش تعداد شعبه‌ها',
     legendScaleRev: 'پیش‌بینی درآمد',
-    legendScaleCapex: 'سرمایه اسکنرها (\u2066$20\u2069)',
+    legendScaleCapex: 'هزینه اولیه (\u2066$20\u2069)',
     stageNames: {
       s50: '۵۰ شعبه',
       s100: '۱۰۰ شعبه',
@@ -254,50 +239,8 @@ const CLOUD_COPY = {
     },
     perMonthSuffix: '/ ماه',
 
-    scannersToolbarTitle: 'فهرست اسکنرهای XB-8505',
-    searchScannersPh: 'جستجوی سریال یا شعبه…',
-    filterAll: 'همه',
-    filterActive: 'در کار',
-    filterWarehouse: 'در گدام',
-    assignPointBtn: 'واگذاری به شعبه',
-    colSerialNo: 'شماره سریال',
-    colPoint: 'فروشگاه',
-    colTariff: 'تعرفه',
-    colDepositAmount: 'ضمانت',
-    colStatus: 'وضعیت',
-    colActions: 'عملیات',
-    statusActive: 'در کار',
-    statusWarehouse: 'در گدام',
-    statusDamaged: 'ترمیم',
-    tariffDeposit50: 'ضمانت ۵۰٪ (\u2066$20\u2069)',
-    tariffAnchorZero: 'پرومو (\u2066$0\u2069)',
-    tariffInStock: 'در گدام',
-    tariffReturned: 'برگشتی',
-    assignModalTitle: 'واگذاری اسکنر به فروشگاه',
-    assignModalSub: 'ثبت تحویل تجهیزات و صدور سند',
-    scannerSelectLabel: 'سریال XB-8505',
-    tariffSelectLabel: 'طرح ضمانت',
-    actBtnShort: 'سند',
-    returnDepositBase: 'برگشت',
-    returnToStock: 'برگشت به گدام',
-    returnDamagedShort: 'ثبت خرابی',
-    emptyScannersSub: 'اسکنری با این فلتر یافت نشد.',
-
-    agentBoardTitle: 'سقف نماینده ساحوی',
-    topupLimitBtn: '+ شارژ',
-    topupRowBtn: '+ شارژ',
-    agentColLimit: 'سقف نماینده',
-    agentColUsed: 'مصرف‌شده',
-    agentColAvail: 'قابل شارژ',
-    walletsSearchPh: 'جستجوی فروشگاه یا ناحیه…',
-    colWelcomePack: 'بسته ۵۰۰ بل',
     onlineLabel: 'آنلاین',
     offlineLabel: 'آفلاین',
-    topupMethodLabel: 'روش شارژ',
-    topupAmountLabel: 'مبلغ (؋ AFN)',
-    methodFieldAgent: 'نماینده ساحوی',
-    availShort: 'موجود',
-    emptyWalletsSub: 'فروشگاهی با این جستجو یافت نشد.',
 
     verifyShaBtn: 'بررسی زنجیره SHA-256',
     hashVerifiedOk: 'زنجیره SHA-256 سالم است',
@@ -309,7 +252,7 @@ const CLOUD_COPY = {
     emptyVoidsSub: 'موردی از لغو یا بندش ثبت نشده است.',
     channels: {
       pos: 'صندوق POS',
-      express: 'تیزمارکیت',
+      express: 'MS GO',
       ussd: 'کد *580#',
       offline_sync: 'آفلاین',
     },
@@ -327,46 +270,33 @@ const CLOUD_COPY = {
     taxColExempt: 'تخفیف CIT ۱۰٪',
     taxColBrtDue: 'مالیه ۴٪ BRT',
     taxBreakdownTitle: 'تفکیک به اساس فروشگاه‌ها',
-    colTin: 'شماره TIN',
     colBrtRate: 'نرخ',
     colReceipts: 'بل‌ها',
     colGrossRev: 'فروش',
-    colCit10: 'CIT ۱۰٪',
     colBrtTax: 'BRT',
     colTotalArd: 'قابل تادیه (BRT + CIT)',
+    colActions: 'عملیات',
     brtTiers: {
       exempt_2m: '۰٪ (< ۲ میلیون ؋)',
       small_03: '۰٫۳٪ BRT',
       company_4: '۴٪ BRT',
     },
     xlsxShortBtn: 'اکسل',
-
-    actHeaderRu: 'АКТ ПРИЁМА-ПЕРЕДАЧИ ОБОРУДОВАНИЯ ТЕЗМАРКЕТ',
-    actHeaderFa: 'سند تحویل اسکنر تیزمارکیت',
-    actModelLabel: 'Модель / مدل',
-    actSerialLabel: 'Серийный номер / نمبر سریال',
-    actStoreLabel: 'Торговая точка / فروشگاه',
-    actTermsLabel: 'Условия залога / ضمانت',
-    actNoteRu: 'Владелец точки обязуется бережно эксплуатировать сканер XB-8505. При возврате исправного устройства 100% залога ($20 / 1 325 ؋) возвращается на месте.',
-    actSignBrand: 'نماینده تیزمارکیت:',
-    actSignPartner: 'مالک فروشگاه:',
   },
 
   ps: {
     heroTitle: 'احصایه',
-    storeLabel: 'هټۍ',
     quarterLabel: 'ربع',
     downloadExcelBtn: 'د ARD مالیاتي راپور (.xlsx)',
-    ledgerGmv: 'د شبکې پلور',
-    ledgerFee: 'کمیسیون',
-    ledgerScanners: 'فعال سکنرونه',
-    ledgerDeposits: 'ضمانتونه',
+    ledgerGmv: 'ټول عاید',
+    ledgerFee: 'د پلیټفارم کمیسیون',
+    ledgerReceiptsCount: 'ثبت شوي بلونه',
+    ledgerStores: 'هټۍ',
     tabOverview: 'کتنه',
-    tabScanners: 'سکنرونه',
-    tabWallets: 'والټونه',
+    tabReceipts: 'بلونه',
+    tabWallets: 'والټ',
     tabAudit: 'پلټنه',
     tabTax: 'مالیات',
-    ledgerStores: 'آنلاین پلورنځي',
     chartSwitchLabel: 'چارټ',
     chartTabPayback: 'بیرته ګټه',
     chartTabScale: 'پراختیا',
@@ -378,8 +308,8 @@ const CLOUD_COPY = {
     colBarcode: 'بارکوډ',
     crumbs: {
       overview: 'کتنه',
-      scanners: 'سکنرونه',
-      wallets: 'والټونه',
+      receipts: 'بلونه',
+      wallets: 'والټ',
       audit: 'پلټنه',
       tax: 'مالیات',
     },
@@ -387,15 +317,38 @@ const CLOUD_COPY = {
     blockedTitle: 'د صندوقدار / پېرودونکي لپاره لاسرسی محدود دی',
     blockedSub: 'د چلوونکي، مالک یا استازي رول وټاکئ.',
 
+    commissionRulesTitle: 'د کمیسیون د محاسبې اصول',
+    commissionRulesSub: 'د پلور له سلنې پرته پر هر بل ثابت تعرفه',
+    commissionRulesFallback: [
+      {
+        tier: 'welcome_free',
+        title: 'د هرکلي کڅوړه (۵۰۰ بلونه)',
+        fee: '۰ ؋',
+        desc: 'د نوې هټۍ لومړني ۵۰۰ بلونه وړیا دي',
+      },
+      {
+        tier: 'micro_under_50',
+        title: 'کوچنۍ پېرودنه (< ۵۰ ؋)',
+        fee: '۰٫۲۵ ؋',
+        desc: 'د کوچنیو بلونو لپاره ثابت کمیسیون',
+      },
+      {
+        tier: 'standard',
+        title: 'معیاري بل (≥ ۵۰ ؋)',
+        fee: '۱٫۵۰ ؋',
+        desc: 'پرته له مبلغ څخه ثابت د پېرود کمیسیون',
+      },
+    ],
+
     paybackChartTitle: 'د هټۍ د بېرته راګرځېدو اټکل (۳۰ ورځې)',
-    paybackChartSub: 'موډل: د ۱ فعالې هټۍ اټکلي کمیسیون (؋) د \u2066$20\u2069 ضمانت پر وړاندې',
+    paybackChartSub: 'موډل: د ۱ فعالې هټۍ اټکلي کمیسیون (؋) د \u2066$20\u2069 معیار پر وړاندې',
     legendCommission: 'اټکلي کمیسیون',
-    legendDeposit: 'ضمانت \u2066$20\u2069 (۱٬۳۲۵ ؋)',
+    legendDeposit: 'معیار \u2066$20\u2069 (۱٬۳۲۵ ؋)',
     dayPrefix: 'و',
     scaleChartTitle: 'د شبکې د پراختیا وړتیا',
     scaleChartSub: 'موډل: د هټیو له زیاتېدو سره د میاشتني عاید اټکل',
     legendScaleRev: 'د عاید اټکل',
-    legendScaleCapex: 'د سکنر پانګه (\u2066$20\u2069)',
+    legendScaleCapex: 'لومړنۍ پانګه (\u2066$20\u2069)',
     stageNames: {
       s50: '۵۰ هټۍ',
       s100: '۱۰۰ هټۍ',
@@ -404,50 +357,8 @@ const CLOUD_COPY = {
     },
     perMonthSuffix: '/ میاشت',
 
-    scannersToolbarTitle: 'د XB-8505 سکنرونو راجستر',
-    searchScannersPh: 'د سریال یا هټۍ لټون…',
-    filterAll: 'ټول',
-    filterActive: 'په کار کې',
-    filterWarehouse: 'په ګودام کې',
-    assignPointBtn: 'هټۍ ته سپارل',
-    colSerialNo: 'سریال نمبر',
-    colPoint: 'هټۍ',
-    colTariff: 'تعرفه',
-    colDepositAmount: 'ضمانت',
-    colStatus: 'حالت',
-    colActions: 'کړنې',
-    statusActive: 'په کار کې',
-    statusWarehouse: 'په ګودام کې',
-    statusDamaged: 'ترمیم',
-    tariffDeposit50: '۵۰٪ ضمانت (\u2066$20\u2069)',
-    tariffAnchorZero: 'پرومو (\u2066$0\u2069)',
-    tariffInStock: 'په ګودام کې',
-    tariffReturned: 'راستون شوی',
-    assignModalTitle: 'هټۍ ته د سکنر سپارل',
-    assignModalSub: 'د تجهیزاتو ثبت او سند جوړول',
-    scannerSelectLabel: 'XB-8505 سریال نمبر',
-    tariffSelectLabel: 'د ضمانت طرح',
-    actBtnShort: 'سند',
-    returnDepositBase: 'راستنول',
-    returnToStock: 'ګودام ته راستنول',
-    returnDamagedShort: 'ترمیم ته',
-    emptyScannersSub: 'په دې فلټر کې سکنر ونه موندل شو.',
-
-    agentBoardTitle: 'د ساحوي استازي حد',
-    topupLimitBtn: '+ ډکول',
-    topupRowBtn: '+ ډکول',
-    agentColLimit: 'د استازي حد',
-    agentColUsed: 'کارول شوی',
-    agentColAvail: 'پاتې حد',
-    walletsSearchPh: 'د هټۍ یا ناحیې لټون…',
-    colWelcomePack: '۵۰۰ بلونه',
     onlineLabel: 'آنلاین',
     offlineLabel: 'آفلاین',
-    topupMethodLabel: 'د تادیې لاره',
-    topupAmountLabel: 'مبلغ (؋ AFN)',
-    methodFieldAgent: 'ساحوي استازی',
-    availShort: 'موجود',
-    emptyWalletsSub: 'د دې لټون سره هټۍ ونه موندل شوه.',
 
     verifyShaBtn: 'د SHA-256 ځنځیر کتل',
     hashVerifiedOk: 'د SHA-256 ځنځیر سم دی',
@@ -459,7 +370,7 @@ const CLOUD_COPY = {
     emptyVoidsSub: 'د لغو یا بندیز کومه پېښه نشته.',
     channels: {
       pos: 'POS صندوق',
-      express: 'تیزمارکیټ',
+      express: 'MS GO',
       ussd: 'USSD *580#',
       offline_sync: 'آفلاین',
     },
@@ -477,46 +388,33 @@ const CLOUD_COPY = {
     taxColExempt: '۱۰٪ CIT سپما',
     taxColBrtDue: '۴٪ BRT مالیه',
     taxBreakdownTitle: 'د هټیو له مخې تفصیل',
-    colTin: 'TIN شمېره',
     colBrtRate: 'کچه',
     colReceipts: 'بلونه',
     colGrossRev: 'پلور',
-    colCit10: '۱۰٪ CIT',
     colBrtTax: 'BRT',
     colTotalArd: 'تادیه (BRT + CIT)',
+    colActions: 'کړنې',
     brtTiers: {
       exempt_2m: '۰٪ (< ۲ میلیونه ؋)',
       small_03: '۰٫۳٪ BRT',
       company_4: '۴٪ BRT',
     },
     xlsxShortBtn: 'اکسل',
-
-    actHeaderRu: 'АКТ ПРИЁМА-ПЕРЕДАЧИ ОБОРУДОВАНИЯ ТЕЗМАРКЕТ',
-    actHeaderFa: 'سند تحویل اسکنر تیزمارکیت',
-    actModelLabel: 'Модель / مدل',
-    actSerialLabel: 'Серийный номер / نمبر سریال',
-    actStoreLabel: 'Торговая точка / فروشگاه',
-    actTermsLabel: 'Условия залога / ضمانت',
-    actNoteRu: 'Владелец точки обязуется бережно эксплуатировать сканер XB-8505. При возврате исправного устройства 100% залога ($20 / 1 325 ؋) возвращается на месте.',
-    actSignBrand: 'د تیزمارکیټ استازی:',
-    actSignPartner: 'د هټۍ خاوند:',
   },
 
   en: {
     heroTitle: 'Analytics',
-    storeLabel: 'Store',
     quarterLabel: 'Quarter',
     downloadExcelBtn: 'ARD Report (.xlsx)',
-    ledgerGmv: 'Network Revenue',
-    ledgerFee: 'Commission',
-    ledgerScanners: 'Active Scanners',
-    ledgerDeposits: 'Deposits',
+    ledgerGmv: 'Total Revenue',
+    ledgerFee: 'Platform Fee',
+    ledgerReceiptsCount: 'Receipts Processed',
+    ledgerStores: 'Stores',
     tabOverview: 'Overview',
-    tabScanners: 'Scanners',
-    tabWallets: 'Wallets',
+    tabReceipts: 'Receipts',
+    tabWallets: 'Wallet',
     tabAudit: 'Audit',
     tabTax: 'Taxes',
-    ledgerStores: 'Stores online',
     chartSwitchLabel: 'Chart',
     chartTabPayback: 'Payback',
     chartTabScale: 'Scale',
@@ -528,8 +426,8 @@ const CLOUD_COPY = {
     colBarcode: 'Barcode',
     crumbs: {
       overview: 'Overview',
-      scanners: 'Scanners',
-      wallets: 'Wallets',
+      receipts: 'Receipts',
+      wallets: 'Wallet',
       audit: 'Audit',
       tax: 'Taxes',
     },
@@ -537,15 +435,38 @@ const CLOUD_COPY = {
     blockedTitle: 'Analytics is restricted for Cashier / Customer roles',
     blockedSub: 'Switch role to Operator, Owner, or Field Agent.',
 
+    commissionRulesTitle: 'Commission rules',
+    commissionRulesSub: 'Transparent flat per-receipt billing with zero GMV percentage cut',
+    commissionRulesFallback: [
+      {
+        tier: 'welcome_free',
+        title: 'Welcome pack (500 receipts)',
+        fee: '0 ؋',
+        desc: 'First 500 receipts for a new store are free',
+      },
+      {
+        tier: 'micro_under_50',
+        title: 'Micro purchase (< 50 ؋)',
+        fee: '0.25 ؋',
+        desc: 'Fixed micro-fee on small receipts',
+      },
+      {
+        tier: 'standard',
+        title: 'Standard receipt (≥ 50 ؋)',
+        fee: '1.50 ؋',
+        desc: 'Fixed purchase fee regardless of total amount',
+      },
+    ],
+
     paybackChartTitle: 'Store Payback Forecast (30 days)',
-    paybackChartSub: 'Model: projected commission of 1 active store (؋) vs $20 deposit',
+    paybackChartSub: 'Model: projected commission of 1 active store (؋) vs $20 benchmark',
     legendCommission: 'Projected Commission',
-    legendDeposit: '$20 Deposit (1,325 ؋)',
+    legendDeposit: '$20 Benchmark (1,325 ؋)',
     dayPrefix: 'D',
     scaleChartTitle: 'Network Scaling Potential',
     scaleChartSub: 'Model: projected monthly revenue as active stores grow',
     legendScaleRev: 'Projected Revenue',
-    legendScaleCapex: 'Scanner Capex ($20)',
+    legendScaleCapex: 'Hardware Capex ($20)',
     stageNames: {
       s50: '50 stores',
       s100: '100 stores',
@@ -554,50 +475,8 @@ const CLOUD_COPY = {
     },
     perMonthSuffix: '/ mo',
 
-    scannersToolbarTitle: 'XB-8505 Scanner Register',
-    searchScannersPh: 'Search serial number or store…',
-    filterAll: 'All',
-    filterActive: 'Active',
-    filterWarehouse: 'In Stock',
-    assignPointBtn: 'Assign Store',
-    colSerialNo: 'Serial Number',
-    colPoint: 'Store',
-    colTariff: 'Plan',
-    colDepositAmount: 'Deposit',
-    colStatus: 'Status',
-    colActions: 'Actions',
-    statusActive: 'Active',
-    statusWarehouse: 'In Stock',
-    statusDamaged: 'Repair',
-    tariffDeposit50: '50% Deposit ($20)',
-    tariffAnchorZero: 'Promo ($0)',
-    tariffInStock: 'In Stock',
-    tariffReturned: 'Returned',
-    assignModalTitle: 'Assign Scanner to Store',
-    assignModalSub: 'Record allocation and handover act',
-    scannerSelectLabel: 'XB-8505 Serial Number',
-    tariffSelectLabel: 'Deposit Plan',
-    actBtnShort: 'Act',
-    returnDepositBase: 'Return',
-    returnToStock: 'Return to Stock',
-    returnDamagedShort: 'Damaged',
-    emptyScannersSub: 'No scanners match the current filter.',
-
-    agentBoardTitle: 'Field Agent Limit',
-    topupLimitBtn: '+ Top Up',
-    topupRowBtn: '+ Top Up',
-    agentColLimit: 'Agent Limit',
-    agentColUsed: 'Used',
-    agentColAvail: 'Available',
-    walletsSearchPh: 'Search store or Nahia…',
-    colWelcomePack: '500 Pack',
     onlineLabel: 'Online',
     offlineLabel: 'Offline',
-    topupMethodLabel: 'Payment Channel',
-    topupAmountLabel: 'Amount (؋ AFN)',
-    methodFieldAgent: 'Field Agent',
-    availShort: 'available',
-    emptyWalletsSub: 'No stores match your search.',
 
     verifyShaBtn: 'Verify SHA-256 Chain',
     hashVerifiedOk: 'SHA-256 chain intact',
@@ -609,7 +488,7 @@ const CLOUD_COPY = {
     emptyVoidsSub: 'No void or block events found.',
     channels: {
       pos: 'POS Register',
-      express: 'TezMarket',
+      express: 'MS GO',
       ussd: 'USSD *580#',
       offline_sync: 'Offline',
     },
@@ -627,43 +506,20 @@ const CLOUD_COPY = {
     taxColExempt: 'CIT 10% Relief',
     taxColBrtDue: '4% BRT Tax',
     taxBreakdownTitle: 'Store Breakdown',
-    colTin: 'TIN',
     colBrtRate: 'Rate',
     colReceipts: 'Receipts',
     colGrossRev: 'Revenue',
-    colCit10: '10% CIT',
     colBrtTax: 'BRT',
     colTotalArd: 'Total Due (BRT + CIT)',
+    colActions: 'Actions',
     brtTiers: {
       exempt_2m: '0% (< 2M ؋)',
       small_03: '0.3% BRT',
       company_4: '4% BRT',
     },
     xlsxShortBtn: 'Excel',
-
-    actHeaderRu: 'TEZMARKET HARDWARE HANDOVER ACT',
-    actHeaderFa: 'سند تحویل اسکنر تیزمارکیت',
-    actModelLabel: 'Model / مدل',
-    actSerialLabel: 'Serial No. / نمبر سریال',
-    actStoreLabel: 'Store / فروشگاه',
-    actTermsLabel: 'Deposit Terms / ضمانت',
-    actNoteRu: 'The store partner agrees to maintain the XB-8505 scanner in working order. 100% of the $20 (1,325 ؋) deposit is refunded upon intact return.',
-    actSignBrand: 'TezMarket Representative:',
-    actSignPartner: 'Store Partner:',
   },
 };
-
-function pickSelectValue(eventOrValue) {
-  if (eventOrValue && typeof eventOrValue === 'object') {
-    if (eventOrValue.target && eventOrValue.target.value !== undefined) {
-      return eventOrValue.target.value;
-    }
-    if (eventOrValue.value !== undefined) {
-      return eventOrValue.value;
-    }
-  }
-  return eventOrValue ?? '';
-}
 
 function formatLocalCount(n, lang) {
   const num = Number(n ?? 0);
@@ -723,8 +579,8 @@ function SpreadsheetIcon({ compact = false }) {
         width: compact ? 18 : 20,
         height: compact ? 18 : 20,
         borderRadius: 5,
-        backgroundColor: '#ECFDF5',
-        color: '#059669',
+        backgroundColor: '#E9F5EF',
+        color: '#1F7A54',
         display: 'inline-flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -756,10 +612,10 @@ function MonoPill({ children, muted = false, style }) {
         alignItems: 'center',
         padding: '2px 8px',
         borderRadius: 6,
-        backgroundColor: muted ? '#F8F9FB' : '#F3F4F7',
-        border: '1px solid #E4E7EC',
-        color: muted ? '#666C7A' : '#111318',
-        fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+        backgroundColor: muted ? '#F7F6F4' : '#F0EFEA',
+        border: '1px solid #DCDAD4',
+        color: muted ? '#5A5E66' : '#0E0F12',
+        fontFamily: MONO_FONT,
         fontSize: 12,
         fontWeight: muted ? 400 : 500,
         lineHeight: 1.4,
@@ -800,7 +656,7 @@ function LegendDot({ color }) {
   );
 }
 
-function ScannerPaybackChart({ series = [], copy, lang }) {
+function PaybackForecastChart({ series = [], copy, lang }) {
   const [plotRef, width] = usePlotWidth(500);
 
   if (!series.length) return null;
@@ -888,7 +744,10 @@ function ScannerPaybackChart({ series = [], copy, lang }) {
             const barX = cx - barWidth / 2;
             const barY = baseline - barH;
             const showLabel = showEveryValue || idx % 2 === 1;
-            const dayLabel = lang === 'fa' || lang === 'ps' ? formatLocalCount(pt.day, lang) : `${copy.dayPrefix}${formatLocalCount(pt.day, lang)}`;
+            const dayLabel =
+              lang === 'fa' || lang === 'ps'
+                ? formatLocalCount(pt.day, lang)
+                : `${copy.dayPrefix}${formatLocalCount(pt.day, lang)}`;
             return (
               <g key={pt.day}>
                 <title>{`${dayLabel}: ${formatAfn(val, lang)}`}</title>
@@ -1075,8 +934,7 @@ export function CloudOperatorView({
   t,
   currentUser,
   activeStoreId = 1,
-  setActiveStoreId,
-  stores = [],
+  stores = EMPTY_STORES,
   onRefreshBootstrap,
   setSubCrumb,
 }) {
@@ -1090,7 +948,6 @@ export function CloudOperatorView({
   const isPhone = useIsPhone();
   const tabsRef = useRef(null);
   const [overview, setOverview] = useState(null);
-  const [scanners, setScanners] = useState([]);
   const [hashAudit, setHashAudit] = useState(null);
   const [recentReceipts, setRecentReceipts] = useState([]);
   const [taxReport, setTaxReport] = useState(null);
@@ -1098,25 +955,16 @@ export function CloudOperatorView({
   const [quarter, setQuarter] = useState('2026-Q4');
   const [feedback, setFeedback] = useState(null);
   const [loading, setLoading] = useState(false);
-
-  const [scannerSearch, setScannerSearch] = useState('');
-  const [scannerFilter, setScannerFilter] = useState('all');
-  const [walletSearch, setWalletSearch] = useState('');
   const [voidSearch, setVoidSearch] = useState('');
+  const storesRef = useRef(stores);
+  storesRef.current = stores;
 
-  const [assignModalOpen, setAssignModalOpen] = useState(false);
-  const [assignScannerId, setAssignScannerId] = useState('');
-  const [assignStoreId, setAssignStoreId] = useState(String(activeStoreId || 1));
-  const [assignMode, setAssignMode] = useState('deposit_50');
-
-  const [damageTarget, setDamageTarget] = useState(null);
-  const [repairCostUsd, setRepairCostUsd] = useState('8');
-  const [actScanner, setActScanner] = useState(null);
-
-  const [topupModalOpen, setTopupModalOpen] = useState(false);
-  const [topupStoreId, setTopupStoreId] = useState(String(activeStoreId || 1));
-  const [topupMethod, setTopupMethod] = useState('hesabpay');
-  const [topupAmount, setTopupAmount] = useState('500');
+  // Auto-reset hidden desktop-only (audit/tax) or removed (scanners) tabs on mobile
+  useEffect(() => {
+    if (tab === 'scanners' || (isPhone && (tab === 'audit' || tab === 'tax'))) {
+      setTab('overview');
+    }
+  }, [isPhone, tab]);
 
   useEffect(() => {
     const active = tabsRef.current?.querySelector('button.is-active');
@@ -1140,27 +988,25 @@ export function CloudOperatorView({
       },
     });
     return () => setSubCrumb(null);
-  }, [tab, lang, setSubCrumb]);
+  }, [tab, lang, setSubCrumb, copy.crumbs, copy.tabOverview]);
 
-  const loadCloudData = async () => {
+  const loadCloudData = useCallback(async () => {
     if (isBlockedRole) return;
     setLoading(true);
     try {
       const storeNum = Number(activeStoreId || 1);
-      const [ov, sc, ha, recs, tx] = await Promise.all([
+      const [ov, ha, recs, tx] = await Promise.all([
         apiFetch('/api/cloud/overview'),
-        apiFetch('/api/cloud/scanners'),
         apiFetch(`/api/cloud/hash-audit?store_id=${storeNum}`),
         apiFetch(`/api/pos/receipts?store_id=${storeNum}&limit=12`),
         apiFetch(`/api/cloud/tax-report?store_id=${storeNum}&quarter=${encodeURIComponent(quarter)}`),
       ]);
       setOverview(ov);
-      setScanners(sc?.scanners || []);
       setHashAudit(ha);
       setRecentReceipts(recs?.receipts || []);
       setTaxReport(tx);
 
-      const allStores = ov?.stores?.length ? ov.stores : stores;
+      const allStores = ov?.stores?.length ? ov.stores : storesRef.current;
       if (allStores.length > 0) {
         const allTx = await Promise.all(
           allStores.map((s) =>
@@ -1178,70 +1024,30 @@ export function CloudOperatorView({
     } finally {
       setLoading(false);
     }
-  };
-
-  useEffect(() => {
-    setAssignStoreId(String(activeStoreId || 1));
-    setTopupStoreId(String(activeStoreId || 1));
-  }, [activeStoreId]);
+  }, [isBlockedRole, activeStoreId, quarter]);
 
   useEffect(() => {
     loadCloudData();
-  }, [activeStoreId, quarter, currentUser?.role]);
+  }, [loadCloudData, currentUser?.role]);
 
-  const storesList = overview?.stores?.length ? overview.stores : stores;
-  const resolveStoreName = (storeId, fallbackName = '') => {
-    if (storeId !== null && storeId !== undefined && storeId !== '') {
-      const found = storesList.find((s) => Number(s.id) === Number(storeId));
-      if (found) {
-        const localized = pickLocalized(found, 'name', lang);
-        if (localized) return localized;
-      }
-    }
-    return fallbackName;
-  };
-
-  const agent = overview?.agent;
-  const agentLimit = Number(agent?.agent_deposit_limit_afn || 0);
-  const agentUsed = Number(agent?.agent_balance_used_afn || 0);
-  const agentRemaining = agent ? Math.max(0, agentLimit - agentUsed) : 0;
-
-  const availableScanners = useMemo(
-    () => scanners.filter((s) => s.deposit_mode === 'in_stock' || s.deposit_mode === 'returned'),
-    [scanners]
+  const storesList = useMemo(
+    () => (overview?.stores?.length ? overview.stores : stores),
+    [overview?.stores, stores]
   );
 
-  const filteredScanners = useMemo(() => {
-    const q = scannerSearch.trim().toLowerCase();
-    return scanners.filter((sc) => {
-      const isActive = sc.deposit_mode === 'deposit_50' || sc.deposit_mode === 'anchor_zero';
-      if (scannerFilter === 'active' && !isActive) return false;
-      if (scannerFilter === 'warehouse' && isActive) return false;
-      if (!q) return true;
-      const storeLabel = resolveStoreName(sc.store_id, sc.store_name);
-      return (
-        String(sc.serial_no || '').toLowerCase().includes(q) ||
-        String(storeLabel || '').toLowerCase().includes(q) ||
-        String(sc.store_name || '').toLowerCase().includes(q) ||
-        String(sc.act_no || '').toLowerCase().includes(q)
-      );
-    });
-  }, [scanners, scannerSearch, scannerFilter, storesList, lang]);
-
-  const filteredStores = useMemo(() => {
-    const q = walletSearch.trim().toLowerCase();
-    if (!q) return storesList;
-    return storesList.filter((s) => {
-      const localName = pickLocalized(s, 'name', lang);
-      const localNahia = getNahiaName(s.nahia, lang);
-      return (
-        String(localName || '').toLowerCase().includes(q) ||
-        String(s.name || '').toLowerCase().includes(q) ||
-        String(s.nahia || '').toLowerCase().includes(q) ||
-        String(localNahia || '').toLowerCase().includes(q)
-      );
-    });
-  }, [storesList, walletSearch, lang]);
+  const resolveStoreName = useCallback(
+    (storeId, fallbackName = '') => {
+      if (storeId !== null && storeId !== undefined && storeId !== '') {
+        const found = storesList.find((s) => Number(s.id) === Number(storeId));
+        if (found) {
+          const localized = pickLocalized(found, 'name', lang);
+          if (localized) return localized;
+        }
+      }
+      return fallbackName;
+    },
+    [storesList, lang]
+  );
 
   const filteredVoids = useMemo(() => {
     const rows = overview?.void_scans || [];
@@ -1256,7 +1062,7 @@ export function CloudOperatorView({
         String(v.store_name || '').toLowerCase().includes(q)
       );
     });
-  }, [overview?.void_scans, voidSearch, storesList, lang]);
+  }, [overview?.void_scans, voidSearch, resolveStoreName]);
 
   const taxRows = useMemo(() => {
     if (storeTaxReports.length > 0) return storeTaxReports;
@@ -1283,85 +1089,32 @@ export function CloudOperatorView({
     );
   }, [taxRows]);
 
-  const openAssignModal = (scanner = null) => {
-    setAssignScannerId(scanner ? String(scanner.id) : '');
-    setAssignStoreId(String(activeStoreId || storesList[0]?.id || 1));
-    setAssignMode('deposit_50');
-    setAssignModalOpen(true);
-  };
-
-  const openTopupModal = (store = null) => {
-    setTopupStoreId(String(store?.id || activeStoreId || storesList[0]?.id || 1));
-    setTopupAmount('500');
-    setTopupModalOpen(true);
-  };
-
-  const handleAssignScanner = async (e) => {
-    e.preventDefault();
-    setFeedback(null);
-    try {
-      const res = await apiFetch('/api/cloud/scanners/assign', {
-        method: 'POST',
-        body: {
-          scanner_id: assignScannerId ? Number(assignScannerId) : null,
-          store_id: Number(assignStoreId),
-          deposit_mode: assignMode,
-        },
+  const commissionRules = useMemo(() => {
+    const fallbackByTier = Object.fromEntries(copy.commissionRulesFallback.map((r) => [r.tier, r]));
+    const raw = overview?.commission_rules;
+    if (Array.isArray(raw) && raw.length > 0) {
+      return raw.map((item, idx) => {
+        const tier = item.tier || copy.commissionRulesFallback[idx]?.tier || `rule_${idx}`;
+        const fb = fallbackByTier[tier] || copy.commissionRulesFallback[idx] || {};
+        const feeDisplay =
+          lang === 'fa' || lang === 'ps'
+            ? fb.fee || item.fee_display || formatAfn(item.fee_afn ?? 0, lang)
+            : item.fee_display || fb.fee || formatAfn(item.fee_afn ?? 0, lang);
+        const title =
+          lang === 'ru'
+            ? fb.title || item.title_ru || item.title
+            : pickLocalized(item, 'title', lang) || fb.title || item.title_ru;
+        const desc =
+          lang === 'ru'
+            ? fb.desc || item.condition_ru || item.description_ru
+            : pickLocalized(item, 'description', lang) ||
+              pickLocalized(item, 'condition', lang) ||
+              fb.desc;
+        return { tier, title, fee: feeDisplay, desc };
       });
-      setFeedback({
-        tone: 'emerald',
-        text: `${res.scanner.serial_no} · ${resolveStoreName(res.scanner.store_id, res.scanner.store_name)}`,
-      });
-      setAssignScannerId('');
-      setAssignModalOpen(false);
-      await loadCloudData();
-    } catch (err) {
-      setFeedback({ tone: 'danger', text: err.message });
     }
-  };
-
-  const handleReturnScanner = async (scanner, condition, repairUsd = 0) => {
-    setFeedback(null);
-    try {
-      const res = await apiFetch(`/api/cloud/scanners/${scanner.id}/return`, {
-        method: 'POST',
-        body: { condition, repair_cost_usd: Number(repairUsd) || 0 },
-      });
-      setFeedback({
-        tone: 'emerald',
-        text: `${res.scanner.serial_no} · ${pt('refundedLabel')} ${formatUsd(res.scanner.refund_usd)}`,
-      });
-      setDamageTarget(null);
-      await loadCloudData();
-    } catch (err) {
-      setFeedback({ tone: 'danger', text: err.message });
-    }
-  };
-
-  const handleTopupSubmit = async (e) => {
-    e.preventDefault();
-    const targetId = Number(topupStoreId || activeStoreId || 1);
-    setFeedback(null);
-    try {
-      const amt = Number(normalizeDigits(topupAmount));
-      const res = await apiFetch(`/api/cloud/wallets/${targetId}/topup`, {
-        method: 'POST',
-        body: {
-          method: topupMethod,
-          amount_afn: amt,
-          reference: `${topupMethod.toUpperCase()}-${Date.now()}`,
-        },
-      });
-      setFeedback({
-        tone: 'emerald',
-        text: `${pickLocalized(res.store, 'name', lang)} · +${formatAfn(amt, lang)} → ${formatAfn(res.store.wallet_balance_afn, lang)}`,
-      });
-      setTopupModalOpen(false);
-      await Promise.all([loadCloudData(), onRefreshBootstrap?.()]);
-    } catch (err) {
-      setFeedback({ tone: 'danger', text: err.message });
-    }
-  };
+    return copy.commissionRulesFallback;
+  }, [overview?.commission_rules, copy.commissionRulesFallback, lang]);
 
   const handleVerifyHashChain = async () => {
     setFeedback(null);
@@ -1397,7 +1150,7 @@ export function CloudOperatorView({
       const objUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = objUrl;
-      a.download = `tezmarket_ard_tax_${sid}_${quarter}.xlsx`;
+      a.download = `ms_go_ard_tax_${sid}_${quarter}.xlsx`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -1416,70 +1169,27 @@ export function CloudOperatorView({
   }
 
   const unitEcon = overview?.unit_economics || {};
-  const scannerSummary = overview?.scanner_summary || {};
-  const selectedTopupStore = storesList.find((s) => Number(s.id) === Number(topupStoreId)) || storesList[0];
 
-  const cloudTabs = [
-    { id: 'overview', label: copy.tabOverview },
-    { id: 'scanners', label: copy.tabScanners },
-    { id: 'wallets', label: copy.tabWallets },
-    { id: 'audit', label: copy.tabAudit },
-    { id: 'tax', label: copy.tabTax },
-  ];
-
-  const tariffLabel = (mode) => {
-    if (mode === 'deposit_50') return copy.tariffDeposit50;
-    if (mode === 'anchor_zero') return copy.tariffAnchorZero;
-    if (mode === 'returned') return copy.tariffReturned;
-    return copy.tariffInStock;
-  };
-
-  const storeSelectOptions = storesList.map((s) => ({
-    value: String(s.id),
-    label: pickLocalized(s, 'name', lang),
-  }));
+  // Mobile: 3 tabs (Обзор | Чеки | Кошелёк); Desktop: 5 tabs (Обзор | Чеки | Кошелёк | Аудит | Налоги)
+  const cloudTabs = isPhone
+    ? [
+        { id: 'overview', label: copy.tabOverview },
+        { id: 'receipts', label: copy.tabReceipts },
+        { id: 'wallets', label: copy.tabWallets },
+      ]
+    : [
+        { id: 'overview', label: copy.tabOverview },
+        { id: 'receipts', label: copy.tabReceipts },
+        { id: 'wallets', label: copy.tabWallets },
+        { id: 'audit', label: copy.tabAudit },
+        { id: 'tax', label: copy.tabTax },
+      ];
 
   const quarterOptions = [
     { value: '2026-Q4', label: '2026-Q4' },
     { value: '2026-Q3', label: '2026-Q3' },
   ];
 
-  const assignScannerOptions = [
-    {
-      value: '',
-      label: `${pt('autoSelectSn')} (${availableScanners.length})`,
-    },
-    ...availableScanners.map((sc) => ({
-      value: String(sc.id),
-      label: sc.serial_no,
-      badge: tariffLabel(sc.deposit_mode),
-    })),
-  ];
-
-  const assignTariffOptions = [
-    { value: 'deposit_50', label: t('cloud.deposit50') },
-    { value: 'anchor_zero', label: t('cloud.anchorZero') },
-  ];
-
-  const topupStoreOptions = storesList.map((s) => ({
-    value: String(s.id),
-    label: pickLocalized(s, 'name', lang),
-    badge: formatAfn(s.wallet_balance_afn, lang),
-  }));
-
-  const topupMethodOptions = [
-    { value: 'hesabpay', label: 'HesabPay QR (حساب‌پی)' },
-    { value: 'mpaisa', label: 'M-Paisa (Roshan)' },
-    {
-      value: 'field_agent',
-      label: `${copy.methodFieldAgent}${agent?.name ? ` · ${agent.name}` : ''}`,
-      badge: `${copy.availShort} ${formatAfn(agentRemaining, lang)}`,
-    },
-  ];
-
-  const taxHasData = taxRows.some(
-    (r) => Number(r.receipt_count || 0) > 0 || Number(r.gross_revenue_afn || 0) > 0
-  );
   const onlineStores = storesList.filter((s) => s.online_status !== 'offline').length;
   const maxGross = Math.max(1, ...taxRows.map((r) => Number(r.gross_revenue_afn || 0)));
   const compareRows = [...taxRows].sort(
@@ -1493,45 +1203,6 @@ export function CloudOperatorView({
       label: inGrace ? t('cloud.grace72h') : isOffline ? copy.offlineLabel : copy.onlineLabel,
       tone: inGrace ? 'saffron' : isOffline ? 'neutral' : 'emerald',
     };
-  };
-
-  const scannerActions = (sc) => {
-    const isAssigned = sc.deposit_mode === 'deposit_50' || sc.deposit_mode === 'anchor_zero';
-    const hasDeposit = Number(sc.deposit_usd || 0) > 0;
-    const returnLabel = hasDeposit ? copy.returnDepositBase : copy.returnToStock;
-    return (
-      <>
-        {!isAssigned ? (
-          <button type="button" className="button secondary small" onClick={() => openAssignModal(sc)}>
-            {copy.assignPointBtn}
-          </button>
-        ) : (
-          <>
-            <button
-              type="button"
-              className="button secondary small"
-              onClick={() => handleReturnScanner(sc, 'intact', 0)}
-            >
-              {returnLabel}
-            </button>
-            <button
-              type="button"
-              className="button danger small"
-              title={t('cloud.returnDamaged')}
-              onClick={() => {
-                setDamageTarget(sc);
-                setRepairCostUsd('8');
-              }}
-            >
-              {copy.returnDamagedShort}
-            </button>
-          </>
-        )}
-        <button type="button" className="button secondary small" onClick={() => setActScanner(sc)}>
-          {copy.actBtnShort}
-        </button>
-      </>
-    );
   };
 
   const searchBox = (value, onChange, placeholder) => (
@@ -1584,58 +1255,132 @@ export function CloudOperatorView({
         </div>
       )}
 
-      {!overview && loading && <div className="data-panel loading-panel">{copy.loadingText}</div>}
+      {!overview && loading && tabContentKey === 'overview' && (
+        <div className="data-panel loading-panel">{copy.loadingText}</div>
+      )}
 
-      {/* TAB 1: OVERVIEW — stat strip, one chart (switchable), per-store comparison */}
+      {/* TAB 1: OVERVIEW — 4 KPI strip, commission rules card, charts, per-store comparison */}
       {tabContentKey === 'overview' && overview && (
         <>
           <StatStrip
+            className="stat-strip--grid2"
             label={copy.heroTitle}
             items={[
-              { key: 'gmv', label: copy.ledgerGmv, value: formatAfn(overview.total_gmv_afn, lang) },
+              {
+                key: 'gmv',
+                label: copy.ledgerGmv,
+                value: formatAfn(overview.total_gmv_afn, lang),
+              },
               {
                 key: 'fee',
                 label: copy.ledgerFee,
                 value: formatAfn(overview.total_fee_afn, lang),
-                progress: Number(overview.total_gmv_afn) > 0 ? Math.min(1, (Number(overview.total_fee_afn) / Number(overview.total_gmv_afn)) * 10) : 0,
+                progress:
+                  Number(overview.total_gmv_afn) > 0
+                    ? Math.min(1, (Number(overview.total_fee_afn) / Number(overview.total_gmv_afn)) * 10)
+                    : 0,
                 tone: 'accent',
               },
               {
-                key: 'scanners',
-                label: copy.ledgerScanners,
-                value: (
-                  <span dir="ltr" style={{ unicodeBidi: 'isolate' }}>
-                    {formatLocalCount(scannerSummary.assigned ?? 0, lang)} / {formatLocalCount(scannerSummary.total ?? 0, lang)}
-                  </span>
-                ),
-                ring: Number(scannerSummary.total) > 0 ? Number(scannerSummary.assigned || 0) / Number(scannerSummary.total) : 0,
+                key: 'receipts',
+                label: copy.ledgerReceiptsCount,
+                value: formatLocalCount(overview.total_receipts ?? 0, lang),
                 onClick: () => {
-                  setTab('scanners');
+                  setTab('receipts');
                   setFeedback(null);
                 },
               },
               {
-                key: 'deposits',
-                label: copy.ledgerDeposits,
-                value: <span dir="ltr" style={{ unicodeBidi: 'isolate' }}>{formatUsd(scannerSummary.deposits_held_usd)}</span>,
-                onClick: () => {
-                  setTab('scanners');
-                  setFeedback(null);
-                },
-              },
-              {
-                key: 'online',
+                key: 'stores',
                 label: copy.ledgerStores,
                 value: (
                   <span dir="ltr" style={{ unicodeBidi: 'isolate' }}>
-                    {formatLocalCount(onlineStores, lang)} / {formatLocalCount(storesList.length, lang)}
+                    {formatLocalCount(storesList.length, lang)}
                   </span>
                 ),
-                ring: storesList.length ? onlineStores / storesList.length : 0,
+                sub: `${formatLocalCount(onlineStores, lang)} ${copy.onlineLabel}`,
                 tone: 'success',
               },
             ]}
           />
+
+          {/* Commission Rules Card */}
+          <section
+            style={{
+              background: '#FFFFFF',
+              border: '1px solid #DCDAD4',
+              borderRadius: 12,
+              padding: isPhone ? 14 : 18,
+              display: 'grid',
+              gap: 12,
+              minWidth: 0,
+            }}
+            aria-labelledby="cloud-commission-rules-title"
+          >
+            <div style={{ display: 'grid', gap: 3 }}>
+              <h2
+                id="cloud-commission-rules-title"
+                style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#0E0F12' }}
+              >
+                {copy.commissionRulesTitle}
+              </h2>
+              <p style={{ margin: 0, fontSize: 12.5, color: '#5A5E66', lineHeight: 1.4 }}>
+                {copy.commissionRulesSub}
+              </p>
+            </div>
+
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: isPhone ? 'minmax(0, 1fr)' : 'repeat(3, minmax(0, 1fr))',
+                gap: 10,
+                minWidth: 0,
+              }}
+            >
+              {commissionRules.map((rule) => {
+                const isFree = rule.tier === 'welcome_free';
+                return (
+                  <div
+                    key={rule.tier}
+                    style={{
+                      background: '#F7F6F4',
+                      border: '1px solid #DCDAD4',
+                      borderRadius: 10,
+                      padding: '12px 14px',
+                      display: 'grid',
+                      gap: 6,
+                      minWidth: 0,
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
+                      <strong style={{ fontSize: 13.5, fontWeight: 700, color: '#0E0F12' }}>
+                        {rule.title}
+                      </strong>
+                      <span
+                        dir="ltr"
+                        style={{
+                          fontFamily: MONO_FONT,
+                          fontSize: 14,
+                          fontWeight: 700,
+                          color: isFree ? '#165B3E' : '#B23E25',
+                          background: isFree ? '#E9F5EF' : '#F3E6E2',
+                          padding: '2px 8px',
+                          borderRadius: 6,
+                          whiteSpace: 'nowrap',
+                          fontVariantNumeric: 'tabular-nums',
+                        }}
+                      >
+                        {rule.fee}
+                      </span>
+                    </div>
+                    <p style={{ margin: 0, fontSize: 12.5, color: '#5A5E66', lineHeight: 1.45 }}>
+                      {rule.desc}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
 
           <Segmented
             ariaLabel={copy.chartSwitchLabel}
@@ -1653,7 +1398,7 @@ export function CloudOperatorView({
               <p>{chartView === 'payback' ? copy.paybackChartSub : copy.scaleChartSub}</p>
             </header>
             {chartView === 'payback' ? (
-              <ScannerPaybackChart series={unitEcon.payback_30d_series} copy={copy} lang={lang} />
+              <PaybackForecastChart series={unitEcon.payback_30d_series} copy={copy} lang={lang} />
             ) : (
               <NetworkScaleChart copy={copy} lang={lang} />
             )}
@@ -1662,7 +1407,11 @@ export function CloudOperatorView({
           {compareRows.length > 0 && (
             <section className="cloud-section">
               <PageHeader
-                title={<>{copy.compareTitle} · <bdi dir="ltr">{quarter}</bdi></>}
+                title={
+                  <>
+                    {copy.compareTitle} · <bdi dir="ltr">{quarter}</bdi>
+                  </>
+                }
                 meta={formatLocalCount(compareRows.length, lang)}
               />
               <DataCardList className="cloud-cards" label={copy.compareTitle}>
@@ -1694,223 +1443,40 @@ export function CloudOperatorView({
         </>
       )}
 
-      {/* TAB 2: SCANNERS */}
-      {tabContentKey === 'scanners' && (
-        <>
-          <div className="cloud-toolbar">
-            {searchBox(scannerSearch, setScannerSearch, copy.searchScannersPh)}
-            <button
-              type="button"
-              className="button primary cloud-add"
-              disabled={availableScanners.length === 0}
-              onClick={() => openAssignModal(null)}
-              aria-label={copy.assignPointBtn}
-              title={copy.assignPointBtn}
-            >
-              <span aria-hidden="true">+</span>
-              <span className="cloud-add-label">{copy.assignPointBtn}</span>
-            </button>
-          </div>
-          <Segmented
-            ariaLabel={copy.colStatus}
-            value={scannerFilter}
-            onChange={setScannerFilter}
-            options={[
-              { value: 'all', label: copy.filterAll },
-              { value: 'active', label: copy.filterActive },
-              { value: 'warehouse', label: copy.filterWarehouse },
-            ]}
-          />
-
-          {filteredScanners.length === 0 ? (
-            <EmptyState compact title={t('common.empty')} subtitle={copy.emptyScannersSub} />
-          ) : isPhone ? (
-            <DataCardList className="cloud-cards" label={copy.scannersToolbarTitle}>
-              {filteredScanners.map((sc) => {
-                const isAssigned = sc.deposit_mode === 'deposit_50' || sc.deposit_mode === 'anchor_zero';
-                const isDamaged = sc.condition === 'damaged';
-                return (
-                  <DataCard
-                    key={sc.id}
-                    title={<span dir="ltr" className="cloud-mono">{sc.serial_no}</span>}
-                    subtitle={resolveStoreName(sc.store_id, sc.store_name) || pt('warehouseAddress')}
-                    status={{
-                      label: isDamaged ? copy.statusDamaged : isAssigned ? copy.statusActive : copy.statusWarehouse,
-                      tone: isDamaged ? 'danger' : isAssigned ? 'emerald' : 'neutral',
-                    }}
-                    amount={<span dir="ltr">{formatUsd(sc.deposit_usd)}</span>}
-                    amountSub={copy.colDepositAmount}
-                    facts={[{ label: copy.colTariff, value: tariffLabel(sc.deposit_mode) }]}
-                    actions={scannerActions(sc)}
-                  />
-                );
-              })}
-            </DataCardList>
-          ) : (
-            <section className="data-panel">
-              <div className="table-scroll">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">{copy.colSerialNo}</th>
-                      <th scope="col">{copy.colPoint}</th>
-                      <th scope="col">{copy.colTariff}</th>
-                      <th scope="col" className="right number-value" style={{ textAlign: 'end' }}>
-                        {copy.colDepositAmount}
-                      </th>
-                      <th scope="col">{copy.colStatus}</th>
-                      <th scope="col" className="right" style={{ textAlign: 'end' }}>
-                        {copy.colActions}
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredScanners.map((sc) => {
-                      const isAssigned = sc.deposit_mode === 'deposit_50' || sc.deposit_mode === 'anchor_zero';
-                      const isDamaged = sc.condition === 'damaged';
-                      return (
-                        <tr key={sc.id}>
-                          <td>
-                            <MonoPill>{sc.serial_no}</MonoPill>
-                          </td>
-                          <td>{resolveStoreName(sc.store_id, sc.store_name) || pt('warehouseAddress')}</td>
-                          <td>{tariffLabel(sc.deposit_mode)}</td>
-                          <td className="number-value">
-                            <span dir="ltr">{formatUsd(sc.deposit_usd)}</span>
-                          </td>
-                          <td>
-                            <Badge tone={isDamaged ? 'danger' : isAssigned ? 'emerald' : 'neutral'}>
-                              {isDamaged ? copy.statusDamaged : isAssigned ? copy.statusActive : copy.statusWarehouse}
-                            </Badge>
-                          </td>
-                          <td style={{ textAlign: 'end' }}>
-                            <div className="row-actions" style={{ display: 'inline-flex', justifyContent: 'flex-end', gap: 8 }}>
-                              {scannerActions(sc)}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-          )}
-        </>
+      {/* TAB 2: RECEIPTS */}
+      {tabContentKey === 'receipts' && (
+        <CloudReceiptsTab
+          lang={lang}
+          dir={dir}
+          t={t}
+          currentUser={currentUser}
+          activeStoreId={activeStoreId}
+          stores={storesList}
+          isPhone={isPhone}
+          channels={copy.channels}
+          resolveStoreName={resolveStoreName}
+        />
       )}
 
-      {/* TAB 3: WALLETS — agent limit strip, one store list */}
+      {/* TAB 3: WALLET & P&L / STAFF / EXPENSES */}
       {tabContentKey === 'wallets' && (
-        <>
-          <StatStrip
-            label={`${copy.agentBoardTitle}${agent?.name ? ` · ${agent.name}` : ''}`}
-            items={[
-              { key: 'limit', label: copy.agentColLimit, value: formatAfn(agentLimit, lang) },
-              {
-                key: 'used',
-                label: copy.agentColUsed,
-                value: formatAfn(agentUsed, lang),
-                progress: agentLimit > 0 ? agentUsed / agentLimit : 0,
-                tone: agentLimit > 0 && agentUsed / agentLimit > 0.8 ? 'danger' : 'accent',
-              },
-              { key: 'avail', label: copy.agentColAvail, value: formatAfn(agentRemaining, lang), tone: 'success' },
-            ]}
-          />
-          {searchBox(walletSearch, setWalletSearch, copy.walletsSearchPh)}
-
-          {filteredStores.length === 0 ? (
-            <EmptyState compact title={t('common.empty')} subtitle={copy.emptyWalletsSub} />
-          ) : isPhone ? (
-            <DataCardList className="cloud-cards" label={pt('walletsTitle')}>
-              {filteredStores.map((s) => (
-                <DataCard
-                  key={s.id}
-                  title={pickLocalized(s, 'name', lang)}
-                  subtitle={getNahiaName(s.nahia, lang)}
-                  status={storeState(s)}
-                  amount={formatAfn(s.wallet_balance_afn, lang)}
-                  amountSub={pt('walletLabel')}
-                  facts={[
-                    {
-                      label: copy.colWelcomePack,
-                      value: (
-                        <span dir="ltr" style={{ unicodeBidi: 'isolate' }}>
-                          {formatLocalCount(s.free_receipts_remaining, lang)} / {formatLocalCount(500, lang)}
-                        </span>
-                      ),
-                    },
-                  ]}
-                  actions={
-                    <button type="button" className="button secondary small" onClick={() => openTopupModal(s)}>
-                      {copy.topupRowBtn}
-                    </button>
-                  }
-                />
-              ))}
-            </DataCardList>
-          ) : (
-            <section className="data-panel">
-              <div className="data-toolbar">
-                <div className="toolbar-title">
-                  <strong>{pt('walletsTitle')}</strong>
-                  <span className="tabular">{formatLocalCount(filteredStores.length, lang)}</span>
-                </div>
-              </div>
-              <div className="table-scroll">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">{pt('colStore')}</th>
-                      <th scope="col" className="right number-value" style={{ textAlign: 'end' }}>
-                        {pt('colWallet')}
-                      </th>
-                      <th scope="col">{copy.colWelcomePack}</th>
-                      <th scope="col">{pt('colStatusGrace')}</th>
-                      <th scope="col" className="right" style={{ textAlign: 'end' }}>
-                        {pt('colAction')}
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredStores.map((s) => {
-                      const state = storeState(s);
-                      return (
-                        <tr key={s.id}>
-                          <td>
-                            <strong>{pickLocalized(s, 'name', lang)}</strong>
-                            <span className="cell-secondary">{getNahiaName(s.nahia, lang)}</span>
-                          </td>
-                          <td className="number-value">{formatAfn(s.wallet_balance_afn, lang)}</td>
-                          <td>
-                            <Badge tone={s.free_receipts_remaining > 0 ? 'sky' : 'neutral'}>
-                              <span dir="ltr" style={{ unicodeBidi: 'isolate' }}>
-                                {formatLocalCount(s.free_receipts_remaining, lang)} / {formatLocalCount(500, lang)}
-                              </span>
-                            </Badge>
-                          </td>
-                          <td>
-                            <Badge tone={state.tone}>{state.label}</Badge>
-                          </td>
-                          <td style={{ textAlign: 'end' }}>
-                            <div className="row-actions" style={{ display: 'inline-flex', justifyContent: 'flex-end', gap: 8 }}>
-                              <button type="button" className="button secondary small" onClick={() => openTopupModal(s)}>
-                                {copy.topupRowBtn}
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-          )}
-        </>
+        <CloudWalletTab
+          lang={lang}
+          dir={dir}
+          t={t}
+          currentUser={currentUser}
+          activeStoreId={activeStoreId}
+          stores={storesList}
+          agent={overview?.agent}
+          isPhone={isPhone}
+          onRefreshBootstrap={onRefreshBootstrap}
+          onRefreshCloud={loadCloudData}
+          onFeedback={setFeedback}
+        />
       )}
 
-      {/* TAB 4: AUDIT — chain status strip, receipts | cancelled scans */}
-      {tabContentKey === 'audit' && (
+      {/* TAB 4: AUDIT (Desktop only) */}
+      {!isPhone && tabContentKey === 'audit' && (
         <>
           {hashAudit && (
             <StatStrip
@@ -1922,7 +1488,10 @@ export function CloudOperatorView({
                   value: hashAudit.valid ? copy.hashOkShort : copy.hashFailShort,
                   sub: hashAudit.valid ? undefined : `№${hashAudit.broken_seq}`,
                   tone: hashAudit.valid ? 'success' : 'danger',
-                  ring: Number(hashAudit.total_receipts) > 0 ? Number(hashAudit.verified_count || 0) / Number(hashAudit.total_receipts) : 1,
+                  ring:
+                    Number(hashAudit.total_receipts) > 0
+                      ? Number(hashAudit.verified_count || 0) / Number(hashAudit.total_receipts)
+                      : 1,
                 },
                 {
                   key: 'verified',
@@ -1959,28 +1528,6 @@ export function CloudOperatorView({
               </button>
               {recentReceipts.length === 0 ? (
                 <EmptyState compact title={t('common.empty')} subtitle={copy.emptyReceiptsSub} />
-              ) : isPhone ? (
-                <DataCardList className="cloud-cards" label={pt('hashAuditTitle')}>
-                  {recentReceipts.map((r) => (
-                    <DataCard
-                      key={r.id}
-                      title={<span dir="ltr" className="cloud-mono">{r.receipt_no}</span>}
-                      subtitle={formatDualDate(r.created_at, lang)}
-                      status={{ label: copy.channels[r.sale_channel] || r.sale_channel, tone: 'neutral' }}
-                      amount={formatAfn(r.total_afn, lang)}
-                      facts={[
-                        {
-                          label: copy.colPrevNextHash,
-                          value: (
-                            <span dir="ltr" className="cloud-mono cloud-hash">
-                              {String(r.prev_hash || '').slice(0, 6)}… → {String(r.receipt_hash || '').slice(0, 8)}…
-                            </span>
-                          ),
-                        },
-                      ]}
-                    />
-                  ))}
-                </DataCardList>
               ) : (
                 <section className="data-panel">
                   <div className="table-scroll">
@@ -2011,11 +1558,11 @@ export function CloudOperatorView({
                             <td>
                               <div dir="ltr" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', direction: 'ltr' }}>
                                 <MonoPill muted>{String(r.prev_hash || '').slice(0, 8)}…</MonoPill>
-                                <span style={{ color: 'var(--muted, #666C7A)', fontSize: 12 }} aria-hidden="true">→</span>
+                                <span style={{ color: 'var(--muted, #5A5E66)', fontSize: 12 }} aria-hidden="true">→</span>
                                 <MonoPill>{String(r.receipt_hash || '').slice(0, 12)}…</MonoPill>
                               </div>
                             </td>
-                            <td className="number-value" style={{ fontWeight: 400, color: 'var(--muted, #666C7A)' }}>
+                            <td className="number-value" style={{ fontWeight: 400, color: 'var(--muted, #5A5E66)' }}>
                               {formatDualDate(r.created_at, lang)}
                             </td>
                           </tr>
@@ -2031,25 +1578,6 @@ export function CloudOperatorView({
               {searchBox(voidSearch, setVoidSearch, copy.voidsSearchPh)}
               {filteredVoids.length === 0 ? (
                 <EmptyState compact title={t('common.empty')} subtitle={copy.emptyVoidsSub} />
-              ) : isPhone ? (
-                <DataCardList className="cloud-cards" label={pt('antiFraudTitle')}>
-                  {filteredVoids.map((v) => (
-                    <DataCard
-                      key={v.id}
-                      title={v.product_name}
-                      subtitle={resolveStoreName(v.store_id, v.store_name) || `#${v.store_id}`}
-                      status={{
-                        label: copy.voidReasons[v.reason] || v.reason,
-                        tone: v.reason === 'afda_expired_blocked' ? 'danger' : 'saffron',
-                      }}
-                      amount={formatAfn(v.price_afn, lang)}
-                      facts={[
-                        { label: pt('colTime'), value: formatDualDate(v.created_at, lang) },
-                        v.barcode ? { label: copy.colBarcode, value: <span dir="ltr" className="cloud-mono">{v.barcode}</span> } : null,
-                      ].filter(Boolean)}
-                    />
-                  ))}
-                </DataCardList>
               ) : (
                 <section className="data-panel">
                   <div className="table-scroll">
@@ -2083,7 +1611,7 @@ export function CloudOperatorView({
                                 {copy.voidReasons[v.reason] || v.reason}
                               </Badge>
                             </td>
-                            <td className="number-value" style={{ fontWeight: 400, color: 'var(--muted, #666C7A)' }}>
+                            <td className="number-value" style={{ fontWeight: 400, color: 'var(--muted, #5A5E66)' }}>
                               {formatDualDate(v.created_at, lang)}
                             </td>
                           </tr>
@@ -2098,8 +1626,8 @@ export function CloudOperatorView({
         </>
       )}
 
-      {/* TAB 5: TAXES — centered quarter switch, totals strip, per-store cards */}
-      {tabContentKey === 'tax' && taxReport && (
+      {/* TAB 5: TAXES (Desktop only) */}
+      {!isPhone && tabContentKey === 'tax' && taxReport && (
         <>
           <div className="cloud-period">
             <Segmented
@@ -2119,362 +1647,81 @@ export function CloudOperatorView({
                 label: copy.taxColBrtDue,
                 value: formatAfn(taxTotals.brtDueAfn, lang),
                 tone: 'accent',
-                progress: taxTotals.taxableAfn + taxTotals.exemptRevenueAfn > 0 ? taxTotals.taxableAfn / (taxTotals.taxableAfn + taxTotals.exemptRevenueAfn) : 0,
+                progress:
+                  taxTotals.taxableAfn + taxTotals.exemptRevenueAfn > 0
+                    ? taxTotals.taxableAfn / (taxTotals.taxableAfn + taxTotals.exemptRevenueAfn)
+                    : 0,
               },
             ]}
           />
 
           <PageHeader title={copy.taxBreakdownTitle} meta={formatLocalCount(taxRows.length, lang)} />
-          {isPhone ? (
-            <DataCardList className="cloud-cards" label={copy.taxBreakdownTitle}>
-              {taxRows.map((row) => {
-                const st = row.store || {};
-                const hasData = Number(row.receipt_count || 0) > 0 || Number(row.gross_revenue_afn || 0) > 0;
-                const tierLabel = copy.brtTiers[row.brt_tier] || `${row.brt_rate_pct}% BRT`;
-                return (
-                  <DataCard
-                    key={st.id || row.quarter}
-                    title={pickLocalized(st, 'name', lang) || st.name}
-                    subtitle={<span dir="ltr" className="cloud-mono">{st.tin || 'AFG-KBL'}</span>}
-                    status={{ label: tierLabel, tone: Number(row.brt_rate_pct) === 0 ? 'emerald' : 'sky' }}
-                    amount={formatAfn(row.total_tax_due_afn, lang)}
-                    amountSub={copy.colTotalArd}
-                    facts={[
-                      { label: copy.colGrossRev, value: formatAfn(row.gross_revenue_afn, lang) },
-                      { label: copy.colBrtTax, value: formatAfn(row.brt_tax_afn, lang) },
-                    ]}
-                    actions={
-                      hasData ? (
-                        <button type="button" className="button secondary small" onClick={() => handleDownloadXlsx(st.id)}>
-                          <SpreadsheetIcon compact />
-                          <span>{copy.downloadExcelBtn}</span>
-                        </button>
-                      ) : null
-                    }
-                  />
-                );
-              })}
-            </DataCardList>
-          ) : (
-            <section className="data-panel">
-              <div className="table-scroll">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">{pt('colStore')}</th>
-                      <th scope="col">{copy.colBrtRate}</th>
-                      <th scope="col" className="right number-value" style={{ textAlign: 'end' }}>
-                        {copy.colGrossRev}
-                      </th>
-                      <th scope="col" className="right number-value" style={{ textAlign: 'end' }}>
-                        {copy.colBrtTax}
-                      </th>
-                      <th scope="col" className="right number-value" style={{ textAlign: 'end' }}>
-                        {copy.colTotalArd}
-                      </th>
-                      <th scope="col" className="right" style={{ textAlign: 'end' }}>
-                        {copy.colActions}
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {taxRows.map((row) => {
-                      const st = row.store || {};
-                      const hasData = Number(row.receipt_count || 0) > 0 || Number(row.gross_revenue_afn || 0) > 0;
-                      const tierLabel = copy.brtTiers[row.brt_tier] || `${row.brt_rate_pct}% BRT`;
-                      return (
-                        <tr key={st.id || row.quarter}>
-                          <td>
-                            <div style={{ display: 'grid', gap: 4, justifyItems: 'start' }}>
-                              <strong>{pickLocalized(st, 'name', lang) || st.name}</strong>
-                              <MonoPill muted>{st.tin || 'AFG-KBL'}</MonoPill>
+          <section className="data-panel">
+            <div className="table-scroll">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">{pt('colStore')}</th>
+                    <th scope="col">{copy.colBrtRate}</th>
+                    <th scope="col" className="right number-value" style={{ textAlign: 'end' }}>
+                      {copy.colGrossRev}
+                    </th>
+                    <th scope="col" className="right number-value" style={{ textAlign: 'end' }}>
+                      {copy.colBrtTax}
+                    </th>
+                    <th scope="col" className="right number-value" style={{ textAlign: 'end' }}>
+                      {copy.colTotalArd}
+                    </th>
+                    <th scope="col" className="right" style={{ textAlign: 'end' }}>
+                      {copy.colActions}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {taxRows.map((row) => {
+                    const st = row.store || {};
+                    const hasData = Number(row.receipt_count || 0) > 0 || Number(row.gross_revenue_afn || 0) > 0;
+                    const tierLabel = copy.brtTiers[row.brt_tier] || `${row.brt_rate_pct}% BRT`;
+                    return (
+                      <tr key={st.id || row.quarter}>
+                        <td>
+                          <div style={{ display: 'grid', gap: 4, justifyItems: 'start' }}>
+                            <strong>{pickLocalized(st, 'name', lang) || st.name}</strong>
+                            <MonoPill muted>{st.tin || 'AFG-KBL'}</MonoPill>
+                          </div>
+                        </td>
+                        <td>
+                          <Badge tone={Number(row.brt_rate_pct) === 0 ? 'emerald' : 'sky'}>{tierLabel}</Badge>
+                        </td>
+                        <td className="number-value">{formatAfn(row.gross_revenue_afn, lang)}</td>
+                        <td className="number-value">{formatAfn(row.brt_tax_afn, lang)}</td>
+                        <td className="number-value">
+                          <strong>{formatAfn(row.total_tax_due_afn, lang)}</strong>
+                        </td>
+                        <td style={{ textAlign: 'end' }}>
+                          {hasData && (
+                            <div className="row-actions" style={{ display: 'inline-flex', justifyContent: 'flex-end', gap: 8 }}>
+                              <button
+                                type="button"
+                                className="button secondary small"
+                                onClick={() => handleDownloadXlsx(st.id)}
+                                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                              >
+                                <SpreadsheetIcon compact />
+                                <span>{copy.xlsxShortBtn}</span>
+                              </button>
                             </div>
-                          </td>
-                          <td>
-                            <Badge tone={Number(row.brt_rate_pct) === 0 ? 'emerald' : 'sky'}>{tierLabel}</Badge>
-                          </td>
-                          <td className="number-value">{formatAfn(row.gross_revenue_afn, lang)}</td>
-                          <td className="number-value">{formatAfn(row.brt_tax_afn, lang)}</td>
-                          <td className="number-value">
-                            <strong>{formatAfn(row.total_tax_due_afn, lang)}</strong>
-                          </td>
-                          <td style={{ textAlign: 'end' }}>
-                            {hasData && (
-                              <div className="row-actions" style={{ display: 'inline-flex', justifyContent: 'flex-end', gap: 8 }}>
-                                <button
-                                  type="button"
-                                  className="button secondary small"
-                                  onClick={() => handleDownloadXlsx(st.id)}
-                                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-                                >
-                                  <SpreadsheetIcon compact />
-                                  <span>{copy.xlsxShortBtn}</span>
-                                </button>
-                              </div>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-          )}
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </section>
         </>
       )}
-
-      {/* ASSIGN SCANNER MODAL */}
-      <Modal
-        open={assignModalOpen}
-        onClose={() => setAssignModalOpen(false)}
-        title={copy.assignModalTitle}
-        subtitle={copy.assignModalSub}
-        dir={dir}
-      >
-        <form onSubmit={handleAssignScanner} style={{ display: 'grid', gap: 16 }}>
-          <div className="field">
-            <label>{copy.scannerSelectLabel}</label>
-            <DropdownSelect
-              ariaLabel={copy.scannerSelectLabel}
-              size="md"
-              value={String(assignScannerId)}
-              onChange={(e) => setAssignScannerId(String(pickSelectValue(e)))}
-              options={assignScannerOptions}
-            />
-          </div>
-
-          <div className="field">
-            <label>{copy.storeLabel}</label>
-            <DropdownSelect
-              ariaLabel={copy.storeLabel}
-              size="md"
-              value={String(assignStoreId)}
-              onChange={(e) => setAssignStoreId(String(pickSelectValue(e)))}
-              options={storeSelectOptions}
-            />
-          </div>
-
-          <div className="field">
-            <label>{copy.tariffSelectLabel}</label>
-            <DropdownSelect
-              ariaLabel={copy.tariffSelectLabel}
-              size="md"
-              value={assignMode}
-              onChange={(e) => setAssignMode(String(pickSelectValue(e)))}
-              options={assignTariffOptions}
-            />
-          </div>
-
-          <div className="modal-actions">
-            <button
-              type="button"
-              className="button secondary"
-              onClick={() => setAssignModalOpen(false)}
-            >
-              {t('common.cancel')}
-            </button>
-            <button
-              type="submit"
-              className="button primary"
-              disabled={availableScanners.length === 0}
-            >
-              {t('cloud.assignScanner')}
-            </button>
-          </div>
-        </form>
-      </Modal>
-
-      {/* WALLET TOP-UP MODAL */}
-      <Modal
-        open={topupModalOpen}
-        onClose={() => setTopupModalOpen(false)}
-        title={t('cloud.topupWallet')}
-        subtitle={selectedTopupStore ? pickLocalized(selectedTopupStore, 'name', lang) : ''}
-        dir={dir}
-      >
-        <form onSubmit={handleTopupSubmit} style={{ display: 'grid', gap: 16 }}>
-          <div className="field">
-            <label>{copy.storeLabel}</label>
-            <DropdownSelect
-              ariaLabel={copy.storeLabel}
-              size="md"
-              value={String(topupStoreId)}
-              onChange={(e) => setTopupStoreId(String(pickSelectValue(e)))}
-              options={topupStoreOptions}
-            />
-          </div>
-
-          <div className="field">
-            <label>{copy.topupMethodLabel}</label>
-            <DropdownSelect
-              ariaLabel={copy.topupMethodLabel}
-              size="md"
-              value={topupMethod}
-              onChange={(e) => setTopupMethod(String(pickSelectValue(e)))}
-              options={topupMethodOptions}
-            />
-          </div>
-
-          <div className="field">
-            <label>{copy.topupAmountLabel}</label>
-            <input
-              type="text"
-              dir="ltr"
-              className="input"
-              value={topupAmount}
-              onChange={(e) => setTopupAmount(e.target.value)}
-              placeholder={pt('topupAmountPh')}
-              required
-            />
-          </div>
-
-          <div className="modal-actions">
-            <button
-              type="button"
-              className="button secondary"
-              onClick={() => setTopupModalOpen(false)}
-            >
-              {t('common.cancel')}
-            </button>
-            <button type="submit" className="button primary">
-              {t('common.confirm')}
-            </button>
-          </div>
-        </form>
-      </Modal>
-
-      {/* DAMAGED SCANNER RETURN MODAL */}
-      <Modal
-        open={Boolean(damageTarget)}
-        onClose={() => setDamageTarget(null)}
-        title={t('cloud.returnDamaged')}
-        subtitle={damageTarget?.serial_no ? <MonoPill>{damageTarget.serial_no}</MonoPill> : undefined}
-        dir={dir}
-      >
-        <div style={{ display: 'grid', gap: 16 }}>
-          <div className="field">
-            <label>{pt('repairCostLabel')}</label>
-            <input
-              type="text"
-              dir="ltr"
-              className="input"
-              value={repairCostUsd}
-              onChange={(e) => setRepairCostUsd(e.target.value)}
-            />
-          </div>
-          <div className="modal-actions">
-            <button
-              type="button"
-              className="button secondary"
-              onClick={() => setDamageTarget(null)}
-            >
-              {t('common.cancel')}
-            </button>
-            <button
-              type="button"
-              className="button danger"
-              onClick={() => handleReturnScanner(damageTarget, 'damaged', normalizeDigits(repairCostUsd))}
-            >
-              {t('common.confirm')}
-            </button>
-          </div>
-        </div>
-      </Modal>
-
-      {/* BILINGUAL HANDOVER ACT MODAL */}
-      <Modal
-        open={Boolean(actScanner)}
-        onClose={() => setActScanner(null)}
-        title={t('cloud.handoverAct')}
-        subtitle={
-          actScanner ? (
-            <span dir="ltr">{`${actScanner.serial_no} · ${actScanner.act_no || 'DRAFT'}`}</span>
-          ) : undefined
-        }
-        dir={dir}
-        wide
-      >
-        {actScanner && (
-          <div style={{ display: 'grid', gap: 16 }}>
-            <div style={{ display: 'grid', gap: 12, fontSize: 14 }}>
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  flexWrap: 'wrap',
-                  gap: 12,
-                  fontWeight: 600,
-                  paddingBottom: 10,
-                  borderBottom: '1px solid var(--line, #E4E7EC)',
-                }}
-              >
-                <span>{copy.actHeaderRu}</span>
-                <span dir="rtl">{copy.actHeaderFa}</span>
-              </div>
-
-              <div className="report-rows" style={{ padding: 0 }}>
-                <div>
-                  <span className="muted">{copy.actModelLabel}</span>
-                  <strong>{actScanner.model} (USB HID 2D CMOS)</strong>
-                </div>
-                <div>
-                  <span className="muted">{copy.actSerialLabel}</span>
-                  <MonoPill>{actScanner.serial_no}</MonoPill>
-                </div>
-                <div>
-                  <span className="muted">{copy.actStoreLabel}</span>
-                  <strong>{resolveStoreName(actScanner.store_id, actScanner.store_name) || pt('warehouseAddress')}</strong>
-                </div>
-                <div>
-                  <span className="muted">{copy.actTermsLabel}</span>
-                  <strong style={{ fontVariantNumeric: 'tabular-nums' }}>
-                    {tariffLabel(actScanner.deposit_mode)} —{' '}
-                    <span dir="ltr">{formatUsd(actScanner.deposit_usd)}</span> ({formatAfn(actScanner.deposit_afn, lang)})
-                  </strong>
-                </div>
-              </div>
-
-              <div dir="rtl" style={{ lineHeight: 1.6, paddingBlock: 4 }}>
-                مالک فروشگاه متعهد می‌شود اسکنر XB-8505 را سالم نگه دارد. در صورت بازگشت سالم اسکنر، ۱۰۰٪ ضمانت ($20 / ۱٬۳۲۵ ؋) مسترد می‌گردد.
-              </div>
-              <div style={{ fontSize: 12.5, color: 'var(--muted, #666C7A)', lineHeight: 1.55 }}>
-                {copy.actNoteRu}
-              </div>
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  flexWrap: 'wrap',
-                  gap: 16,
-                  paddingTop: 12,
-                  borderTop: '1px solid var(--line, #E4E7EC)',
-                }}
-              >
-                <span>{copy.actSignBrand} _____________</span>
-                <span>{copy.actSignPartner} _____________</span>
-              </div>
-            </div>
-
-            <div className="modal-actions">
-              <button
-                type="button"
-                className="button secondary"
-                onClick={() => setActScanner(null)}
-              >
-                {t('common.close')}
-              </button>
-              <button
-                type="button"
-                className="button primary"
-                onClick={() => window.print()}
-              >
-                {t('common.print')}
-              </button>
-            </div>
-          </div>
-        )}
-      </Modal>
     </div>
   );
 }

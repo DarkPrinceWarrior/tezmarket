@@ -31,6 +31,95 @@ class RuleViolation(Exception):
 
 CASHIER_HIDDEN_FIELDS = ("wholesale_usd",)
 
+COMMISSION_RULES = [
+    {
+        "tier": "welcome_free",
+        "title_ru": "Приветственный пакет",
+        "condition_ru": "Первые 500 чеков новой точки",
+        "fee_afn": 0.0,
+        "fee_display": "0 ؋",
+        "description_ru": "Приветственный пакет (первые 500 чеков новой точки) — 0 ؋ за чек",
+    },
+    {
+        "tier": "micro_under_50",
+        "title_ru": "Микропокупка",
+        "condition_ru": "Сумма чека < 50 ؋",
+        "fee_afn": 0.25,
+        "fee_display": "0.25 ؋",
+        "description_ru": "Микропокупка (сумма чека < 50 ؋) — 0.25 ؋ за чек",
+    },
+    {
+        "tier": "standard",
+        "title_ru": "Стандартный чек",
+        "condition_ru": "Сумма чека ≥ 50 ؋",
+        "fee_afn": 1.50,
+        "fee_display": "1.50 ؋",
+        "description_ru": "Стандартный чек (сумма чека ≥ 50 ؋) — 1.50 ؋ за чек",
+    },
+]
+
+
+def describe_commission(fee_tier: str, fee_afn: float, total_afn: float) -> str:
+    tier = (fee_tier or "").strip()
+    fee = float(fee_afn or 0.0)
+    total = float(total_afn or 0.0)
+    if tier == "welcome_free":
+        return "Приветственный пакет (500 чеков): 0 ؋"
+    if tier == "micro_under_50":
+        return f"Микрочек (< 50 ؋): {fee:.2f} ؋"
+    if tier == "standard":
+        return f"Стандартный чек (≥ 50 ؋): {fee:.2f} ؋"
+    if fee <= 0.0:
+        return "Приветственный пакет (500 чеков): 0 ؋"
+    if total < 50.0:
+        return f"Микрочек (< 50 ؋): {fee:.2f} ؋"
+    return f"Стандартный чек (≥ 50 ؋): {fee:.2f} ؋"
+
+
+def classify_receipt_payment(receipt: dict, usd_rate: float = USD_RATE_AFN) -> dict:
+    total_afn = round_afn(float(receipt.get("total_afn") or 0.0))
+    nasiya_afn = round_afn(max(0.0, float(receipt.get("nasiya_afn") or 0.0)))
+    rate = float(usd_rate or USD_RATE_AFN)
+    gross_paid = (
+        float(receipt.get("cash_afn") or 0.0)
+        + float(receipt.get("cash_usd") or 0.0) * rate
+        + float(receipt.get("hesabpay_afn") or 0.0)
+        + float(receipt.get("mpaisa_afn") or 0.0)
+    )
+    change_afn = float(receipt.get("change_afn") or 0.0)
+    paid_afn = round_afn(min(total_afn, max(0.0, gross_paid - change_afn)))
+    unpaid_afn = nasiya_afn if nasiya_afn > 0.01 else 0.0
+    if nasiya_afn <= 0.01:
+        payment_status = "paid"
+    elif paid_afn <= 0.01:
+        payment_status = "unpaid"
+    else:
+        payment_status = "partial"
+    return {
+        "paid_afn": paid_afn,
+        "unpaid_afn": unpaid_afn,
+        "payment_status": payment_status,
+    }
+
+
+def enrich_receipt(receipt: dict, usd_rate: float = USD_RATE_AFN) -> dict:
+    r = dict(receipt)
+    if "items" not in r:
+        try:
+            r["items"] = json.loads(r.get("items_json") or "[]")
+        except (TypeError, ValueError):
+            r["items"] = []
+    pay_info = classify_receipt_payment(r, usd_rate=usd_rate)
+    r["paid_afn"] = pay_info["paid_afn"]
+    r["unpaid_afn"] = pay_info["unpaid_afn"]
+    r["payment_status"] = pay_info["payment_status"]
+    r["commission_rule_label"] = describe_commission(
+        r.get("fee_tier") or "standard",
+        float(r.get("fee_afn") or 0.0),
+        float(r.get("total_afn") or 0.0),
+    )
+    return r
+
 
 def sanitize_product(product: dict, role: str) -> dict:
     p = dict(product)
@@ -140,11 +229,13 @@ def scan_barcode(
                 "receipt_no": receipt_no,
                 "code": code,
             }
+        store_row = record(db, "SELECT usd_rate_afn FROM stores WHERE id=?", (rec["store_id"],))
         rec["items"] = json.loads(rec["items_json"])
+        enriched = enrich_receipt(rec, usd_rate=store_row["usd_rate_afn"] if store_row else USD_RATE_AFN)
         return {
             "scan_type": "receipt_qr",
             "blocked_expired": False,
-            "receipt": rec,
+            "receipt": enriched,
             "code": code,
         }
 
@@ -400,7 +491,8 @@ def process_pos_checkout(
     if existing_rec:
         store = record(db, "SELECT * FROM stores WHERE id=?", (existing_rec["store_id"],))
         existing_rec["items"] = json.loads(existing_rec["items_json"])
-        return {"receipt": existing_rec, "store": store, "idempotent_replay": True}
+        enriched = enrich_receipt(existing_rec, usd_rate=store["usd_rate_afn"] if store else USD_RATE_AFN)
+        return {"receipt": enriched, "store": store, "idempotent_replay": True}
 
     store = record(db, "SELECT * FROM stores WHERE id=?", (store_id,))
     if not store:
@@ -620,7 +712,8 @@ def process_pos_checkout(
     rec = record(db, "SELECT * FROM receipts WHERE id=?", (receipt_id,))
     rec["items"] = receipt_lines
     updated_store = record(db, "SELECT * FROM stores WHERE id=?", (store_id,))
-    return {"receipt": rec, "store": updated_store, "idempotent_replay": False}
+    enriched = enrich_receipt(rec, usd_rate=updated_store["usd_rate_afn"] if updated_store else USD_RATE_AFN)
+    return {"receipt": enriched, "store": updated_store, "idempotent_replay": False}
 
 
 def _next_halal_seal_num(db: sqlite3.Connection) -> int:

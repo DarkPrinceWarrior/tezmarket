@@ -472,7 +472,7 @@ export function OrderTrackerView({
                   <span>{ec(lang, 'callCourier')}</span>
                 </a>
                 <a
-                  href={`https://wa.me/93708421904?text=${encodeURIComponent(`TezMarket ${orderNo}`)}`}
+                  href={`https://wa.me/93708421904?text=${encodeURIComponent(`MS GO ${orderNo}`)}`}
                   target="_blank"
                   rel="noreferrer"
                   className="button secondary ax-trk-btn"

@@ -1251,3 +1251,43 @@ export function Segmented({ options = [], value, onChange, ariaLabel, className 
     </div>
   );
 }
+
+/**
+ * MS GO geometric emblem — sibling of the MS Services BrandEmblem:
+ * Obsidian (#0E0F12) Rub el Hizb (square + 45-deg diamond), inner Khatam octagon,
+ * Vermilion (#B23E25) square frame, faceted Hindu Kush mountain "M" (#FFFFFF/#D8D6D0),
+ * signature Vermilion mountain ridgeline, and ground anchor bars.
+ */
+export function BrandMark({ size = 34, className = '' }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 104 104"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+      className={className}
+      style={{ direction: 'ltr', flexShrink: 0, display: 'block' }}
+    >
+      {/* Obsidian base: axis-aligned square + 45-degree rotated diamond (Rub el Hizb) */}
+      <path d="M19 19H85V85H19V19Z" fill="#0E0F12" stroke="#2A2E37" strokeWidth="0.9" />
+      <path d="M52 5.33105L98.669 52.0001L52 98.669L5.33099 52.0001L52 5.33105Z" fill="#0E0F12" stroke="#2A2E37" strokeWidth="0.9" />
+      {/* Inner chamfered Khatam octagon */}
+      <path d="M34 25H70L79 34V70L70 79H34L25 70V34L34 25Z" stroke="#5A6270" strokeWidth="1.2" />
+      {/* Vermilion square frame & architectural slate diamond frame */}
+      <path d="M19 19H85V85H19V19Z" stroke="var(--brand-accent, #B23E25)" strokeWidth="2.6" />
+      <path d="M52 5.33105L98.669 52.0001L52 98.669L5.33099 52.0001L52 5.33105Z" stroke="#5A6270" strokeWidth="2.4" />
+      {/* Faceted Hindu Kush Mountain "M" */}
+      <path d="M24.8213 66.6085L37.9253 31.1792L40.1578 44.2832L33.072 66.6085H24.8213Z" fill="#FFFFFF" />
+      <path d="M37.9253 31.1792L52 49.6219V61.2699L40.1578 44.2832L37.9253 31.1792Z" fill="#D8D6D0" />
+      <path d="M52 49.6219L66.0747 31.1792L63.8421 44.2832L52 61.2699V49.6219Z" fill="#D8D6D0" />
+      <path d="M66.0746 31.1792L79.1786 66.6085H70.928L63.8421 44.2832L66.0746 31.1792Z" fill="#FFFFFF" />
+      {/* Signature Vermilion mountain ridgeline */}
+      <path d="M28.8981 55.9312L37.9253 31.1792L52 49.6219L66.0746 31.1792L75.1018 55.9312" stroke="var(--brand-accent, #B23E25)" strokeWidth="1.6" />
+      {/* Ground anchor bars */}
+      <path d="M50.3499 70.4912H26.9568C26.3135 70.4912 25.792 71.0127 25.792 71.656C25.792 72.2993 26.3135 72.8208 26.9568 72.8208H50.3499C50.9932 72.8208 51.5147 72.2993 51.5147 71.656C51.5147 71.0127 50.9932 70.4912 50.3499 70.4912Z" fill="#FFFFFF" />
+      <path d="M77.0433 70.4912H53.6502C53.0069 70.4912 52.4854 71.0127 52.4854 71.656C52.4854 72.2993 53.0069 72.8208 53.6502 72.8208H77.0433C77.6866 72.8208 78.2081 72.2993 78.2081 71.656C78.2081 71.0127 77.6866 70.4912 77.0433 70.4912Z" fill="#FFFFFF" />
+    </svg>
+  );
+}

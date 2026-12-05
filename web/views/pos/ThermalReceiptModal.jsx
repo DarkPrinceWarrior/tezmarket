@@ -1,12 +1,70 @@
 import { useEffect, useState } from 'react';
 import { formatAfn, formatDualDate, pickLocalized } from '../../api.js';
-import { Modal } from '../../components/SharedUI.jsx';
+import { Badge, Modal } from '../../components/SharedUI.jsx';
 import { createPosT } from './posLocale.js';
 
 const MONO_FONT = "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
 
+export function getReceiptPaymentStatus(receipt, lang = 'ru') {
+  const pt = createPosT(lang);
+  const nasiya = Number(receipt?.nasiya_afn ?? receipt?.unpaid_afn ?? 0);
+  const nonNasiyaPaid =
+    receipt?.paid_afn !== undefined && receipt?.paid_afn !== null
+      ? Number(receipt.paid_afn)
+      : Number(receipt?.cash_afn || 0) +
+        Number(receipt?.cash_usd || 0) +
+        Number(receipt?.hesabpay_afn || 0) +
+        Number(receipt?.mpaisa_afn || 0);
+  const explicit = receipt?.payment_status;
+
+  if (explicit === 'unpaid' || explicit === 'nasiya' || (nasiya > 0 && nonNasiyaPaid <= 0.01)) {
+    return { key: 'nasiya', label: pt('statusNasiya'), tone: 'pomegranate' };
+  }
+  if (explicit === 'partial' || (nasiya > 0 && nonNasiyaPaid > 0.01)) {
+    return { key: 'partial', label: pt('statusPartial'), tone: 'saffron' };
+  }
+  return { key: 'paid', label: pt('statusPaid'), tone: 'emerald' };
+}
+
+export function getReceiptCommissionMeta(receipt, lang = 'ru') {
+  const pt = createPosT(lang);
+  const feeAfn = Number(receipt?.fee_afn ?? 0);
+  const tier =
+    receipt?.fee_tier ||
+    (feeAfn === 0 ? 'welcome_free' : feeAfn < 1 ? 'micro_under_50' : 'standard');
+
+  let derivedLabel = '';
+  let knownTier = true;
+  if (tier === 'welcome_free') {
+    derivedLabel = pt('tierWelcomeFree');
+  } else if (tier === 'micro_under_50') {
+    derivedLabel = pt('tierMicroUnder50');
+  } else if (tier === 'offline_pending') {
+    derivedLabel = pt('tierOfflinePending');
+  } else if (tier === 'standard') {
+    derivedLabel = pt('tierStandard');
+  } else {
+    knownTier = false;
+    derivedLabel = formatAfn(feeAfn, lang);
+  }
+
+  const ruleLabel =
+    lang === 'ru'
+      ? receipt?.commission_rule_label || derivedLabel
+      : knownTier
+        ? derivedLabel
+        : receipt?.commission_rule_label || derivedLabel;
+
+  return {
+    feeAfn,
+    tier,
+    label: pt('receiptPurchaseFee'),
+    ruleLabel,
+  };
+}
+
 function ReceiptQrSvg({ value }) {
-  const seed = Array.from(String(value || 'TEZMARKET')).reduce(
+  const seed = Array.from(String(value || 'MS-GO')).reduce(
     (acc, ch, i) => (acc + ch.charCodeAt(0) * (i + 7)) % 65521,
     17
   );
@@ -88,14 +146,7 @@ export function ThermalReceiptModal({ open, onClose, receipt, store, lang, dir, 
         }
       })();
 
-  const fallbackBrand =
-    lang === 'en'
-      ? 'TezMarket'
-      : lang === 'fa'
-        ? 'تیزمارکیت'
-        : lang === 'ps'
-          ? 'تیزمارکیټ'
-          : 'ТезМаркет';
+  const fallbackBrand = 'MS GO';
   const storeName = pickLocalized(store, 'name', lang) || store?.name || fallbackBrand;
   const formatQty = (q) => Number(Number(q || 0).toFixed(2));
   const receiptNo = receipt.receipt_no || receipt.client_receipt_uuid || 'OFFLINE-DRAFT';
@@ -103,17 +154,26 @@ export function ThermalReceiptModal({ open, onClose, receipt, store, lang, dir, 
     ? `${receipt.receipt_hash.slice(0, 14)}…${receipt.receipt_hash.slice(-6)}`
     : 'LOCAL-OFFLINE';
   const prevShort = receipt.prev_hash ? `${receipt.prev_hash.slice(0, 12)}…` : 'GENESIS';
+  const payStatus = getReceiptPaymentStatus(receipt, lang);
+  const commissionMeta = getReceiptCommissionMeta(receipt, lang);
 
   const copyReceiptText = () => {
+    const brandHeader = storeName.includes(fallbackBrand)
+      ? storeName
+      : `${fallbackBrand} · ${storeName}`;
+    const feeLine = commissionMeta.ruleLabel.includes('؋')
+      ? `${commissionMeta.label}: ${commissionMeta.ruleLabel}`
+      : `${commissionMeta.label}: ${formatAfn(commissionMeta.feeAfn, lang)} · ${commissionMeta.ruleLabel}`;
     const lines = [
-      storeName,
-      receiptNo,
+      brandHeader,
+      `${receiptNo} · ${payStatus.label}`,
       formatDualDate(receipt.created_at, lang),
       ...items.map(
         (it) =>
           `- ${pickLocalized(it, 'name', lang) || it.name_ru} x ${formatQty(it.qty)} (${it.sale_unit || 'unit'}) = ${formatAfn(it.line_total_afn, lang)}`
       ),
       `${pt('receiptTotal')}: ${formatAfn(receipt.total_afn, lang)}`,
+      feeLine,
       `SHA-256: ${shortHash}`,
     ];
     if (typeof navigator !== 'undefined' && navigator?.clipboard?.writeText) {
@@ -185,6 +245,18 @@ export function ThermalReceiptModal({ open, onClose, receipt, store, lang, dir, 
           }}
         >
           <div style={{ textAlign: 'center', marginBottom: 12 }}>
+            <div
+              dir="ltr"
+              style={{
+                fontSize: 10,
+                fontWeight: 700,
+                letterSpacing: '0.14em',
+                color: '#B23E25',
+                marginBottom: 3,
+              }}
+            >
+              MS GO
+            </div>
             <div style={{ fontWeight: 700, fontSize: 14, color: '#111318', letterSpacing: '-0.01em' }}>
               {storeName}
             </div>
@@ -197,19 +269,30 @@ export function ThermalReceiptModal({ open, onClose, receipt, store, lang, dir, 
               </div>
             )}
             <div
-              dir="ltr"
               style={{
                 marginTop: 8,
-                display: 'inline-block',
-                padding: '2px 8px',
-                borderRadius: 5,
-                background: '#F3F4F7',
-                fontWeight: 600,
-                fontSize: 11.5,
-                color: '#111318',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 6,
+                flexWrap: 'wrap',
               }}
             >
-              {receiptNo}
+              <span
+                dir="ltr"
+                style={{
+                  display: 'inline-block',
+                  padding: '2px 8px',
+                  borderRadius: 5,
+                  background: '#F3F4F7',
+                  fontWeight: 600,
+                  fontSize: 11.5,
+                  color: '#111318',
+                }}
+              >
+                {receiptNo}
+              </span>
+              <Badge tone={payStatus.tone}>{payStatus.label}</Badge>
             </div>
             <div dir="ltr" style={{ fontSize: 11, color: '#666C7A', marginTop: 4 }}>
               {formatDualDate(receipt.created_at, lang)}
@@ -327,6 +410,38 @@ export function ThermalReceiptModal({ open, onClose, receipt, store, lang, dir, 
           </div>
 
           <div
+            data-testid="receipt-commission-box"
+            style={{
+              marginTop: 10,
+              padding: '8px 10px',
+              borderRadius: 8,
+              background: '#F7F6F4',
+              border: '1px solid #E7E5DF',
+              display: 'grid',
+              gap: 3,
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'baseline',
+                gap: 8,
+              }}
+            >
+              <span style={{ fontSize: 11, fontWeight: 600, color: '#50545D' }}>
+                {commissionMeta.label}
+              </span>
+              <strong style={{ fontSize: 12, color: '#0E0F12', whiteSpace: 'nowrap' }}>
+                <bdi dir={dir}>{formatAfn(commissionMeta.feeAfn, lang)}</bdi>
+              </strong>
+            </div>
+            <div style={{ fontSize: 10.5, color: '#5A5E66', lineHeight: 1.35 }}>
+              {commissionMeta.ruleLabel}
+            </div>
+          </div>
+
+          <div
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -361,20 +476,6 @@ export function ThermalReceiptModal({ open, onClose, receipt, store, lang, dir, 
             </div>
           </div>
         </div>
-
-        {Number(receipt.fee_afn) > 0 && (
-          <div
-            style={{
-              marginTop: 10,
-              textAlign: 'center',
-              fontSize: 11.5,
-              color: 'var(--muted, #666C7A)',
-              fontVariantNumeric: 'tabular-nums',
-            }}
-          >
-            {pt('receiptFee')}: {formatAfn(receipt.fee_afn, lang)}
-          </div>
-        )}
       </div>
     </Modal>
   );

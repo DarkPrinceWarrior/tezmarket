@@ -20,7 +20,10 @@ import {
   dismissDetailsPopup,
 } from '../../components/SharedUI.jsx';
 import { ScannerDock, buildScannerPresets } from './ScannerDock.jsx';
-import { ThermalReceiptModal } from './ThermalReceiptModal.jsx';
+import {
+  ThermalReceiptModal,
+  getReceiptPaymentStatus,
+} from './ThermalReceiptModal.jsx';
 import { createPosT } from './posLocale.js';
 import { playScannerBeep } from './sound.js';
 
@@ -2431,6 +2434,44 @@ export function PosRegisterView({
           font-size: 13px;
           color: var(--ink-secondary, #3B3F4A);
         }
+        .pos-recent-meta {
+          display: grid;
+          gap: 3px;
+          min-width: 0;
+        }
+        .pos-recent-sub {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          flex-wrap: wrap;
+        }
+        .pos-recent-fee {
+          font-size: 11.5px;
+          color: var(--muted, #5A5E66);
+          background: var(--surface-subtle, #F0EFEA);
+          padding: 1px 6px;
+          border-radius: 5px;
+          white-space: nowrap;
+        }
+        .pos-recent-status {
+          font-size: 11px;
+          font-weight: 600;
+          padding: 1px 6px;
+          border-radius: 5px;
+          white-space: nowrap;
+        }
+        .pos-recent-status.is-paid {
+          background: var(--success-soft, #E9F5EF);
+          color: var(--success-ink, #165B3E);
+        }
+        .pos-recent-status.is-nasiya {
+          background: var(--brand-accent-soft, #F3E6E2);
+          color: var(--brand-accent-ink, #8F2E19);
+        }
+        .pos-recent-status.is-partial {
+          background: var(--saffron-soft, #FDF5E6);
+          color: var(--warning-ink, #7A4606);
+        }
         .pos-cartbar-spacer {
           height: 80px;
         }
@@ -3152,24 +3193,38 @@ export function PosRegisterView({
 
               {recentOpen && (
                 <div className="pos-recents-list">
-                  {recentReceipts.map((r) => (
-                    <button
-                      key={r.id || r.client_receipt_uuid}
-                      type="button"
-                      className="pos-recent-row"
-                      onClick={() => {
-                        setLastReceipt(r);
-                        setReceiptModalOpen(true);
-                      }}
-                    >
-                      <span dir="ltr" className="pos-recent-no">
-                        {r.receipt_no}
-                      </span>
-                      <strong className="number-value">
-                        <bdi dir={dir}>{formatAfn(r.total_afn, lang)}</bdi>
-                      </strong>
-                    </button>
-                  ))}
+                  {recentReceipts.map((r) => {
+                    const payStatus = getReceiptPaymentStatus(r, lang);
+                    return (
+                      <button
+                        key={r.id || r.client_receipt_uuid}
+                        type="button"
+                        className="pos-recent-row"
+                        onClick={() => {
+                          setLastReceipt(r);
+                          setReceiptModalOpen(true);
+                        }}
+                      >
+                        <span className="pos-recent-meta">
+                          <span dir="ltr" className="pos-recent-no">
+                            {r.receipt_no}
+                          </span>
+                          <span className="pos-recent-sub">
+                            <span className="pos-recent-fee">
+                              {pt('recentFeeShort')}:{' '}
+                              <bdi dir={dir}>{formatAfn(r.fee_afn ?? 0, lang)}</bdi>
+                            </span>
+                            <span className={`pos-recent-status is-${payStatus.key}`}>
+                              {payStatus.label}
+                            </span>
+                          </span>
+                        </span>
+                        <strong className="number-value" style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>
+                          <bdi dir={dir}>{formatAfn(r.total_afn, lang)}</bdi>
+                        </strong>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>

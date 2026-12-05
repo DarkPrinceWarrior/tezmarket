@@ -1,7 +1,7 @@
 // Minimal app-shell cache: static assets are cache-first (hashed, immutable),
 // navigations are network-first with the cached shell as offline fallback.
 // API traffic is never intercepted, so business writes are never replayed or cached.
-const CACHE = 'tezmarket-shell-v5';
+const CACHE = 'ms-go-shell-v6';
 const SHELL = ['/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (event) => {

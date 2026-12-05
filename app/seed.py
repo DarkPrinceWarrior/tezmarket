@@ -393,6 +393,9 @@ def seed(db: sqlite3.Connection):
         (4, "pos", 2, 95.0, 0.0, "welcome_free", 100.0, 0.0, 0.0, 0.0, 0.0, 5.0, None,
          [{"name_ru": "Сахар белый рафинированный (1 кг)", "qty": 1, "unit": "kg", "price_afn": 65.0, "line_total_afn": 65.0},
           {"name_ru": "Наан тандырный горячий", "qty": 1, "unit": "unit", "price_afn": 30.0, "line_total_afn": 30.0}]),
+        (1, "pos", 2, 270.0, 1.5, "standard", 0.0, 0.0, 0.0, 0.0, 270.0, 0.0, 1,
+         [{"name_ru": "Зелёный чай с кардамоном (200 г)", "qty": 1, "unit": "pack", "price_afn": 140.0, "line_total_afn": 140.0},
+          {"name_ru": "Рис Басмати Селла (1 кг / Сир)", "qty": 1, "unit": "kg", "price_afn": 130.0, "line_total_afn": 130.0}]),
     ]
     store_heads: dict[int, tuple[int, str]] = {1: (0, GENESIS_HASH), 2: (0, GENESIS_HASH), 3: (0, GENESIS_HASH), 4: (0, GENESIS_HASH)}
     seeded_receipt_ids: list[int] = []
@@ -415,8 +418,18 @@ def seed(db: sqlite3.Connection):
                 ncid, json.dumps(items, ensure_ascii=False), prev_hash, r_hash, now_iso,
             ),
         )
-        seeded_receipt_ids.append(cur.lastrowid)
+        rid = cur.lastrowid
+        seeded_receipt_ids.append(rid)
         store_heads[sid] = (seq_no, r_hash)
+        if ncid and nasiya_afn > 0:
+            bal_row = db.execute("SELECT balance_afn FROM nasiya_customers WHERE id=?", (ncid,)).fetchone()
+            bal_after = float(bal_row[0]) if bal_row else nasiya_afn
+            db.execute(
+                """INSERT INTO nasiya_ledger(
+                    store_id, customer_id, receipt_id, entry_type, amount_afn, balance_after_afn, note, created_at
+                ) VALUES(?,?,?,?,?,?,?,?)""",
+                (sid, ncid, rid, "charge", nasiya_afn, bal_after, f"Чек {receipt_no}", now_iso),
+            )
 
     for sid, (seq_no, head_hash) in store_heads.items():
         db.execute(
@@ -518,4 +531,91 @@ def seed(db: sqlite3.Connection):
         (3, "field_agent", 240.0, 5, "AGENT-BILAL-004", now_iso),
     )
 
+    seed_staff_and_expenses(db)
+
     db.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('seeded', '1')")
+
+
+def seed_staff_and_expenses(db: sqlite3.Connection):
+    """Idempotently seed realistic Kabul store staff and recent operating/payroll expenses."""
+    if db.execute("SELECT 1 FROM staff_members LIMIT 1").fetchone():
+        return
+
+    existing_stores = {r[0] for r in db.execute("SELECT id FROM stores").fetchall()}
+    kabul_today = now_kabul().date()
+    now_iso = now_utc()
+
+    staff_by_store: dict[int, list[tuple[str, str, str, float, int, str]]] = {
+        1: [
+            ("Карим Бахтиари", "Старший кассир", "+93700210101", 16000.0, 120, "Утренняя смена POS"),
+            ("Шакила Назири", "Продавец-сборщик", "+93700210102", 14000.0, 95, "Сборка Ashna Express и зал"),
+            ("Масуд Салехи", "Менеджер склада", "+93700210103", 20000.0, 180, "Приёмка поставок Мандави"),
+        ],
+        2: [
+            ("Ахмад Карими", "Кассир", "+93700100003", 15000.0, 150, "Основная касса супермаркета"),
+            ("Наджибулла Фарохи", "Продавец-сборщик", "+93700220202", 13500.0, 80, "Выкладка овощей и бакалеи"),
+            ("Султан Махмуд", "Менеджер склада", "+93700220203", 19500.0, 210, "Контроль остатков и закупок"),
+        ],
+        3: [
+            ("Др. Зармина Попал", "Фармацевт", "+93700100004", 22000.0, 240, "Контроль AFDA и FEFO партий"),
+            ("Лейла Хашими", "Кассир", "+93700230302", 15500.0, 110, "Отпуск рецептурных препаратов"),
+        ],
+        4: [
+            ("Захир Хотаки", "Кассир", "+93700240401", 12500.0, 135, "Дневная смена Хайрхана"),
+            ("Фархад Азизи", "Менеджер склада", "+93700240402", 14500.0, 90, "Приёмка хлеба и бакалеи"),
+        ],
+    }
+
+    expenses_by_store: dict[int, list[tuple[int | None, str, float, str, int]]] = {
+        1: [
+            (0, "salary", 8000.0, "Выплата части оклада старшему кассиру", 2),
+            (1, "advance", 2500.0, "Аванс продавцу-сборщику", 5),
+            (None, "transport", 950.0, "Доставка товара со склада Мандави", 3),
+            (None, "rent_util", 3200.0, "Электроэнергия DABS и генератор", 7),
+        ],
+        2: [
+            (0, "salary", 7500.0, "Промежуточная выплата кассиру", 1),
+            (1, "bonus", 1500.0, "Премия за точную инвентаризацию", 4),
+            (None, "transport", 1100.0, "Перевозка свежих фруктов", 6),
+            (None, "rent_util", 4000.0, "Оплата электроэнергии и воды", 8),
+        ],
+        3: [
+            (0, "salary", 11000.0, "Авансовый расчёт фармацевта AFDA", 2),
+            (1, "advance", 2000.0, "Аванс кассиру аптеки", 5),
+            (None, "transport", 800.0, "Холодовая доставка термобоксов", 4),
+        ],
+        4: [
+            (0, "salary", 6250.0, "Частичная выплата оклада кассиру", 3),
+            (1, "advance", 1500.0, "Аванс менеджеру склада", 6),
+            (None, "rent_util", 1800.0, "Коммунальные расходы павильона", 9),
+        ],
+    }
+
+    inserted_staff_ids: dict[int, list[int]] = {}
+    for sid, members in staff_by_store.items():
+        if sid not in existing_stores:
+            continue
+        inserted_staff_ids[sid] = []
+        for full_name, role_title, phone, salary, days_ago, notes in members:
+            hired_at = _iso_date(kabul_today - timedelta(days=days_ago))
+            cur = db.execute(
+                """INSERT INTO staff_members(
+                    store_id, full_name, role_title, phone, monthly_salary_afn, active, hired_at, notes
+                ) VALUES(?,?,?,?,?,1,?,?)""",
+                (sid, full_name, role_title, phone, salary, hired_at, notes),
+            )
+            inserted_staff_ids[sid].append(cur.lastrowid)
+
+    for sid, exp_rows in expenses_by_store.items():
+        if sid not in existing_stores:
+            continue
+        staff_ids = inserted_staff_ids.get(sid, [])
+        for staff_idx, category, amount_afn, note, days_ago in exp_rows:
+            linked_staff_id = staff_ids[staff_idx] if (staff_idx is not None and staff_idx < len(staff_ids)) else None
+            exp_date = _iso_date(kabul_today - timedelta(days=days_ago))
+            db.execute(
+                """INSERT INTO staff_expenses(
+                    store_id, staff_id, category, amount_afn, note, expense_date, created_at
+                ) VALUES(?,?,?,?,?,?,?)""",
+                (sid, linked_staff_id, category, amount_afn, note, exp_date, now_iso),
+            )

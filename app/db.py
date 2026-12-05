@@ -295,6 +295,31 @@ CREATE TABLE IF NOT EXISTS stock_transfers (
     created_at TEXT NOT NULL,
     received_at TEXT
 );
+
+CREATE TABLE IF NOT EXISTS staff_members (
+    id INTEGER PRIMARY KEY,
+    store_id INTEGER NOT NULL REFERENCES stores(id),
+    full_name TEXT NOT NULL,
+    role_title TEXT NOT NULL DEFAULT '',
+    phone TEXT NOT NULL DEFAULT '',
+    monthly_salary_afn REAL NOT NULL DEFAULT 0 CHECK(monthly_salary_afn >= 0),
+    active INTEGER NOT NULL DEFAULT 1,
+    hired_at TEXT NOT NULL,
+    notes TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_staff_store ON staff_members(store_id);
+
+CREATE TABLE IF NOT EXISTS staff_expenses (
+    id INTEGER PRIMARY KEY,
+    store_id INTEGER NOT NULL REFERENCES stores(id),
+    staff_id INTEGER REFERENCES staff_members(id) ON DELETE SET NULL,
+    category TEXT NOT NULL CHECK(category IN ('salary','advance','bonus','transport','rent_util','other')) DEFAULT 'salary',
+    amount_afn REAL NOT NULL CHECK(amount_afn > 0),
+    note TEXT NOT NULL DEFAULT '',
+    expense_date TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_staff_expenses_store_date ON staff_expenses(store_id, expense_date);
 """
 
 
@@ -411,6 +436,43 @@ def _ensure_migrations(db: sqlite3.Connection):
     for col, ddl in additions:
         if col not in cols:
             db.execute(f"ALTER TABLE stock_transfers ADD COLUMN {col} {ddl}")
+
+    db.execute(
+        """CREATE TABLE IF NOT EXISTS staff_members (
+            id INTEGER PRIMARY KEY,
+            store_id INTEGER NOT NULL REFERENCES stores(id),
+            full_name TEXT NOT NULL,
+            role_title TEXT NOT NULL DEFAULT '',
+            phone TEXT NOT NULL DEFAULT '',
+            monthly_salary_afn REAL NOT NULL DEFAULT 0 CHECK(monthly_salary_afn >= 0),
+            active INTEGER NOT NULL DEFAULT 1,
+            hired_at TEXT NOT NULL,
+            notes TEXT NOT NULL DEFAULT ''
+        )"""
+    )
+    db.execute("CREATE INDEX IF NOT EXISTS idx_staff_store ON staff_members(store_id)")
+
+    db.execute(
+        """CREATE TABLE IF NOT EXISTS staff_expenses (
+            id INTEGER PRIMARY KEY,
+            store_id INTEGER NOT NULL REFERENCES stores(id),
+            staff_id INTEGER REFERENCES staff_members(id) ON DELETE SET NULL,
+            category TEXT NOT NULL CHECK(category IN ('salary','advance','bonus','transport','rent_util','other')) DEFAULT 'salary',
+            amount_afn REAL NOT NULL CHECK(amount_afn > 0),
+            note TEXT NOT NULL DEFAULT '',
+            expense_date TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )"""
+    )
+    db.execute("CREATE INDEX IF NOT EXISTS idx_staff_expenses_store_date ON staff_expenses(store_id, expense_date)")
+
+    seeded = db.execute("SELECT value FROM settings WHERE key='seeded'").fetchone()
+    if seeded and seeded[0] == "1":
+        has_staff = db.execute("SELECT 1 FROM staff_members LIMIT 1").fetchone()
+        if not has_staff:
+            from .seed import seed_staff_and_expenses
+            with transaction(db):
+                seed_staff_and_expenses(db)
 
 
 def ensure_initialized(db: sqlite3.Connection):

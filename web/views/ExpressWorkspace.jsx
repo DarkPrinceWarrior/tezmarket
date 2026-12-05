@@ -185,7 +185,7 @@ export function ExpressWorkspace(props) {
     if (Array.isArray(propStores) && propStores.length > 0) return propStores;
     if (Array.isArray(bootstrapData?.stores) && bootstrapData.stores.length > 0) return bootstrapData.stores;
     return [
-      { id: 1, name: 'ТезМаркет · Шахр-е-Нау', eta_minutes: 15 },
+      { id: 1, name: 'MS GO · Шахр-е-Нау', eta_minutes: 15 },
       { id: 2, name: 'Nawi Khairkhwa Market · Kart-e-Char', eta_minutes: 18 },
       { id: 3, name: 'Shifa AFDA Pharmacy · Wazir Akbar Khan', eta_minutes: 16 },
       { id: 4, name: 'Barakat Dukkan · Khairkhana', eta_minutes: 19 },

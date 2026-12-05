@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiFetch, formatAfn, getAuthToken, pickLocalized, setAuthToken } from './api.js';
-import { DropdownSelect, dismissDetailsPopup } from './components/SharedUI.jsx';
+import { BrandMark, DropdownSelect, dismissDetailsPopup } from './components/SharedUI.jsx';
 import {
   BottomNav,
-  BrandMark,
   MobileTopBar,
   NavIcon,
   Notice,
@@ -550,7 +549,7 @@ export default function App() {
         .map((w) => w.charAt(0))
         .slice(0, 2)
         .join('')
-        .toUpperCase() || 'Т';
+        .toUpperCase() || 'M';
 
   const allowed = useMemo(() => allowedWorkspaces(userRoleCode), [userRoleCode]);
   const ts = useMemo(() => createShellT(lang), [lang]);
@@ -969,7 +968,10 @@ export default function App() {
                 <BrandMark size={36} />
               </div>
               <div className="brand-copy">
-                <strong>{t('app.brand')}</strong>
+                <strong className="brand-lockup" dir="ltr">
+                  <span>MS</span>{' '}
+                  <span className="brand-go-pill">GO</span>
+                </strong>
                 <span>{t('app.subtitle')}</span>
               </div>
             </div>

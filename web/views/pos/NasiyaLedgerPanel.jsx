@@ -51,7 +51,7 @@ const NASIYA_UI = {
     quickHalfBtn: '50%',
     quickFullBtn: 'Весь долг',
     copiedBtn: 'Скопировано ✓',
-    brandName: 'ТезМаркет',
+    brandName: 'MS GO',
   },
   fa: {
     pageTitle: 'قرض مشتریان',
@@ -84,7 +84,7 @@ const NASIYA_UI = {
     quickHalfBtn: '۵۰٪',
     quickFullBtn: 'همه قرض',
     copiedBtn: 'کاپی شد ✓',
-    brandName: 'تیزمارکیت',
+    brandName: 'MS GO',
   },
   ps: {
     pageTitle: 'د پېرودونکو پور',
@@ -117,7 +117,7 @@ const NASIYA_UI = {
     quickHalfBtn: '۵۰٪',
     quickFullBtn: 'ټول پور',
     copiedBtn: 'کاپي شو ✓',
-    brandName: 'تیزمارکیټ',
+    brandName: 'MS GO',
   },
   en: {
     pageTitle: 'Client Credit',
@@ -150,7 +150,7 @@ const NASIYA_UI = {
     quickHalfBtn: '50%',
     quickFullBtn: 'Full Debt',
     copiedBtn: 'Copied ✓',
-    brandName: 'TezMarket',
+    brandName: 'MS GO',
   },
 };
 

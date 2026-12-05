@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { DataCard, DataCardList, DropdownSelect, EmptyState, Modal, Segmented } from './SharedUI.jsx';
+import { BrandMark, DataCard, DataCardList, DropdownSelect, EmptyState, Modal, Segmented } from './SharedUI.jsx';
 import { apiFetch } from '../api.js';
 import { LANGUAGES } from '../i18n.js';
+
+export { BrandMark };
 
 export function NavIcon({ id, size = 22 }) {
   const svgProps = {
@@ -139,22 +141,6 @@ export function NavIcon({ id, size = 22 }) {
   }
 }
 
-export function BrandMark({ size = 32 }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 40 40" fill="none" aria-hidden="true">
-      <rect width="40" height="40" rx="10" style={{ fill: 'var(--brand, #18181B)' }} />
-      <path
-        d="M12 15.5h16l-1.5 13a2 2 0 0 1-2 1.75h-9a2 2 0 0 1-2-1.75L12 15.5Z"
-        stroke="#FFFFFF"
-        strokeWidth="2.15"
-        strokeLinejoin="round"
-      />
-      <path d="M16 15.5v-2.25a4 4 0 0 1 8 0v2.25" stroke="#FFFFFF" strokeWidth="2.15" strokeLinecap="round" />
-      <path d="M21.4 18.9 18 23.4h2.8l-.85 3.8 3.45-4.4h-2.75l.75-3.9Z" style={{ fill: 'var(--brand-accent, #B23E25)' }} />
-    </svg>
-  );
-}
-
 export function MobileTopBar({
   title,
   onBack,
@@ -171,7 +157,7 @@ export function MobileTopBar({
         </button>
       ) : (
         <button type="button" className="m-icon-btn m-brand" onClick={onHome} aria-label={title}>
-          <BrandMark size={30} />
+          <BrandMark size={32} />
         </button>
       )}
       <h1 className="m-title">{title}</h1>
@@ -338,7 +324,14 @@ export function ProfilePage({
           <span className="m-login-mark">
             <BrandMark size={56} />
           </span>
-          <h2>{brandName}</h2>
+          {brandName === 'MS GO' ? (
+            <h2 className="brand-lockup" dir="ltr">
+              <span>MS</span>{' '}
+              <span className="brand-go-pill">GO</span>
+            </h2>
+          ) : (
+            <h2>{brandName}</h2>
+          )}
           <p>{ts('signInHint')}</p>
         </div>
         {onOpenRegister && (

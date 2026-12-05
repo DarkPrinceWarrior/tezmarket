@@ -1,5 +1,5 @@
 /**
- * Zero-dependency real PDF 1.4 generator for TezMarket Purchase / Reorder Lists.
+ * Zero-dependency real PDF 1.4 generator for MS GO Purchase / Reorder Lists.
  * Renders crisp high-DPI A4 pages via Canvas 2D so Cyrillic, Dari/Pashto (RTL),
  * and Latin fonts render natively on Android, iOS, and Desktop browsers.
  */
@@ -180,7 +180,7 @@ export function downloadReorderPdf({ store, items, lang = 'ru' }) {
   const ROWS_PER_PAGE = 22;
   const pageCount = Math.max(1, Math.ceil(activeItems.length / ROWS_PER_PAGE));
   const dateStr = new Date().toISOString().slice(0, 10);
-  const storeName = store?.name || 'TezMarket';
+  const storeName = store?.name || 'MS GO';
   const fontFamily =
     lang === 'fa' || lang === 'ps'
       ? "'Vazirmatn', 'IBM Plex Sans', sans-serif"
@@ -334,7 +334,7 @@ export function downloadReorderPdf({ store, items, lang = 'ru' }) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `tezmarket_order_store${store?.id || 1}_${dateStr}.pdf`;
+  a.download = `ms_go_order_store${store?.id || 1}_${dateStr}.pdf`;
   document.body.appendChild(a);
   a.click();
   a.remove();

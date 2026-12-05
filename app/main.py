@@ -2,7 +2,7 @@
 
 import base64
 from contextlib import asynccontextmanager, closing
-from datetime import timedelta
+from datetime import datetime, timedelta
 import json
 import math
 import os
@@ -36,6 +36,7 @@ from .db import (
     records,
     round_afn,
     round_qty,
+    today_kabul,
     token_digest,
     transaction,
 )
@@ -375,6 +376,35 @@ class WalletTopupBody(BaseModel):
     method: str = "hesabpay"
     amount_afn: float
     reference: str = ""
+
+
+class StaffCreateBody(BaseModel):
+    store_id: int | None = None
+    full_name: str
+    role_title: str = ""
+    phone: str = ""
+    monthly_salary_afn: float = 0.0
+    hired_at: str = ""
+    notes: str = ""
+
+
+class StaffPatchBody(BaseModel):
+    full_name: str | None = None
+    role_title: str | None = None
+    phone: str | None = None
+    monthly_salary_afn: float | None = None
+    hired_at: str | None = None
+    notes: str | None = None
+    active: int | None = None
+
+
+class StaffExpenseCreateBody(BaseModel):
+    store_id: int | None = None
+    staff_id: int | None = None
+    category: str = "salary"
+    amount_afn: float
+    note: str = ""
+    expense_date: str = ""
 
 
 # ---------------------------------------------------------------------------
@@ -973,6 +1003,415 @@ def pos_reorder_export_xlsx(body: ReorderExportBody, db: DB, user: OptionalUser)
     )
 
 
+def _normalize_iso_date(raw: str, default: str) -> str:
+    val = (raw or "").strip()
+    if not val:
+        return default
+    candidate = val[:10]
+    try:
+        datetime.strptime(candidate, "%Y-%m-%d")
+    except ValueError as exc:
+        raise HTTPException(400, "Некорректная дата (ожидается YYYY-MM-DD)") from exc
+    return candidate
+
+
+@app.get("/api/cloud/receipts")
+def cloud_receipts(
+    db: DB,
+    user: OptionalUser,
+    store_id: int | None = None,
+    date_from: str = "",
+    date_to: str = "",
+    payment_status: str = "all",
+    q: str = "",
+    limit: int = 120,
+):
+    _forbid_roles(user, "customer", "courier")
+    effective_sid = _scoped_store_id(user) or store_id
+    df = (date_from or "").strip()
+    dt = (date_to or "").strip()
+    pstatus = (payment_status or "all").strip().lower()
+
+    sql = """SELECT r.*, s.name AS store_name, s.usd_rate_afn AS store_usd_rate_afn,
+                    COALESCE(nc.name, '') AS nasiya_customer_name
+             FROM receipts r
+             LEFT JOIN stores s ON s.id = r.store_id
+             LEFT JOIN nasiya_customers nc ON nc.id = r.nasiya_customer_id
+             WHERE 1=1"""
+    args: list[Any] = []
+    if effective_sid:
+        sql += " AND r.store_id=?"
+        args.append(effective_sid)
+    if df:
+        sql += " AND substr(r.created_at, 1, 10) >= ?"
+        args.append(df)
+    if dt:
+        sql += " AND substr(r.created_at, 1, 10) <= ?"
+        args.append(dt)
+    if pstatus == "paid":
+        sql += " AND r.nasiya_afn <= 0.01"
+    elif pstatus == "unpaid":
+        sql += " AND r.nasiya_afn > 0.01"
+    sql += " ORDER BY r.id DESC"
+
+    rows = records(db, sql, tuple(args))
+    q_norm = normalize_digits((q or "").strip()).lower()
+    matched: list[dict] = []
+    for r in rows:
+        rate = float(r.pop("store_usd_rate_afn", None) or USD_RATE_AFN)
+        item = svc.enrich_receipt(r, usd_rate=rate)
+        if pstatus == "partial" and item["payment_status"] != "partial":
+            continue
+        if q_norm:
+            hay = normalize_digits(
+                " ".join([
+                    str(item.get("receipt_no") or ""),
+                    str(item.get("store_name") or ""),
+                    str(item.get("nasiya_customer_name") or ""),
+                    str(item.get("items_json") or ""),
+                ])
+            ).lower()
+            if q_norm not in hay:
+                continue
+        matched.append(item)
+
+    safe_limit = max(1, min(int(limit or 120), 500))
+    summary = {
+        "count": len(matched),
+        "paid_count": sum(1 for r in matched if r["payment_status"] == "paid"),
+        "unpaid_count": sum(1 for r in matched if r["payment_status"] in ("unpaid", "partial")),
+        "total_sum_afn": round_afn(sum(float(r["total_afn"] or 0.0) for r in matched)),
+        "paid_sum_afn": round_afn(sum(float(r["paid_afn"] or 0.0) for r in matched)),
+        "unpaid_sum_afn": round_afn(sum(float(r["unpaid_afn"] or 0.0) for r in matched)),
+        "total_fee_afn": round_afn(sum(float(r["fee_afn"] or 0.0) for r in matched)),
+    }
+    return {
+        "receipts": matched[:safe_limit],
+        "summary": summary,
+        "commission_rules": svc.COMMISSION_RULES,
+    }
+
+
+@app.get("/api/cloud/finance")
+def cloud_finance(
+    db: DB,
+    user: OptionalUser,
+    store_id: int | None = None,
+    date_from: str = "",
+    date_to: str = "",
+):
+    _forbid_roles(user, "cashier", "customer", "courier")
+    effective_sid = _scoped_store_id(user) or store_id
+    df = (date_from or "").strip()
+    dt = (date_to or "").strip()
+
+    rec_sql = """SELECT r.*, s.usd_rate_afn AS store_usd_rate_afn
+                 FROM receipts r
+                 LEFT JOIN stores s ON s.id = r.store_id
+                 WHERE 1=1"""
+    rec_args: list[Any] = []
+    if effective_sid:
+        rec_sql += " AND r.store_id=?"
+        rec_args.append(effective_sid)
+    if df:
+        rec_sql += " AND substr(r.created_at, 1, 10) >= ?"
+        rec_args.append(df)
+    if dt:
+        rec_sql += " AND substr(r.created_at, 1, 10) <= ?"
+        rec_args.append(dt)
+    receipt_rows = records(db, rec_sql, tuple(rec_args))
+
+    total_rev = 0.0
+    paid_rev = 0.0
+    unpaid_nasiya = 0.0
+    total_comm = 0.0
+    for r in receipt_rows:
+        rate = float(r.pop("store_usd_rate_afn", None) or USD_RATE_AFN)
+        pay_info = svc.classify_receipt_payment(r, usd_rate=rate)
+        total_rev += float(r["total_afn"] or 0.0)
+        paid_rev += pay_info["paid_afn"]
+        unpaid_nasiya += pay_info["unpaid_afn"]
+        total_comm += float(r["fee_afn"] or 0.0)
+    total_revenue_afn = round_afn(total_rev)
+    paid_revenue_afn = round_afn(paid_rev)
+    unpaid_nasiya_afn = round_afn(unpaid_nasiya)
+    total_commission_afn = round_afn(total_comm)
+
+    trf_sql = "SELECT * FROM stock_transfers WHERE 1=1"
+    trf_args: list[Any] = []
+    if effective_sid:
+        trf_sql += " AND to_store_id=?"
+        trf_args.append(effective_sid)
+    if df:
+        trf_sql += " AND substr(created_at, 1, 10) >= ?"
+        trf_args.append(df)
+    if dt:
+        trf_sql += " AND substr(created_at, 1, 10) <= ?"
+        trf_args.append(dt)
+    transfer_rows = records(db, trf_sql, tuple(trf_args))
+
+    purchases_total = 0.0
+    for trf in transfer_rows:
+        t_afn = float(trf.get("total_afn") or 0.0)
+        if t_afn == 0.0:
+            try:
+                t_items = json.loads(trf.get("items_json") or "[]")
+            except (TypeError, ValueError):
+                t_items = []
+            t_afn = sum(
+                float(it.get("qty") or 0.0) * float(it.get("unit_cost_afn") or 0.0)
+                for it in t_items
+            )
+        purchases_total += t_afn
+    total_purchases_afn = round_afn(purchases_total)
+
+    staff_sql = """SELECT sm.*, s.name AS store_name
+                   FROM staff_members sm
+                   LEFT JOIN stores s ON s.id = sm.store_id
+                   WHERE sm.active = 1"""
+    staff_args: list[Any] = []
+    if effective_sid:
+        staff_sql += " AND sm.store_id=?"
+        staff_args.append(effective_sid)
+    staff_sql += " ORDER BY sm.store_id ASC, sm.id ASC"
+    staff_rows = records(db, staff_sql, tuple(staff_args))
+    monthly_payroll_afn = round_afn(sum(float(m["monthly_salary_afn"] or 0.0) for m in staff_rows))
+
+    exp_sql = """SELECT se.*, sm.full_name AS staff_name, sm.role_title AS staff_role_title,
+                        s.name AS store_name
+                 FROM staff_expenses se
+                 LEFT JOIN staff_members sm ON sm.id = se.staff_id
+                 LEFT JOIN stores s ON s.id = se.store_id
+                 WHERE 1=1"""
+    exp_args: list[Any] = []
+    if effective_sid:
+        exp_sql += " AND se.store_id=?"
+        exp_args.append(effective_sid)
+    if df:
+        exp_sql += " AND se.expense_date >= ?"
+        exp_args.append(df)
+    if dt:
+        exp_sql += " AND se.expense_date <= ?"
+        exp_args.append(dt)
+    exp_sql += " ORDER BY se.expense_date DESC, se.id DESC"
+    expense_rows = records(db, exp_sql, tuple(exp_args))
+
+    total_staff_expenses_afn = round_afn(sum(float(e["amount_afn"] or 0.0) for e in expense_rows))
+    salary_paid_afn = round_afn(
+        sum(float(e["amount_afn"] or 0.0) for e in expense_rows if e["category"] in ("salary", "advance", "bonus"))
+    )
+    other_expenses_afn = round_afn(
+        sum(float(e["amount_afn"] or 0.0) for e in expense_rows if e["category"] in ("transport", "rent_util", "other"))
+    )
+    net_profit_afn = round_afn(
+        paid_revenue_afn - total_purchases_afn - total_staff_expenses_afn - total_commission_afn
+    )
+    accrual_profit_afn = round_afn(
+        total_revenue_afn - total_purchases_afn - total_staff_expenses_afn - total_commission_afn
+    )
+    if effective_sid:
+        wal_row = record(db, "SELECT COALESCE(SUM(wallet_balance_afn), 0) AS bal FROM stores WHERE id=?", (effective_sid,))
+    else:
+        wal_row = record(db, "SELECT COALESCE(SUM(wallet_balance_afn), 0) AS bal FROM stores")
+    platform_wallet_balance_afn = round_afn(float(wal_row["bal"] if wal_row else 0.0))
+
+    return {
+        "store_id": effective_sid,
+        "date_from": df,
+        "date_to": dt,
+        "summary": {
+            "total_revenue_afn": total_revenue_afn,
+            "paid_revenue_afn": paid_revenue_afn,
+            "unpaid_nasiya_afn": unpaid_nasiya_afn,
+            "receipts_count": len(receipt_rows),
+            "total_commission_afn": total_commission_afn,
+            "total_purchases_afn": total_purchases_afn,
+            "purchases_count": len(transfer_rows),
+            "total_staff_expenses_afn": total_staff_expenses_afn,
+            "salary_paid_afn": salary_paid_afn,
+            "other_expenses_afn": other_expenses_afn,
+            "monthly_payroll_afn": monthly_payroll_afn,
+            "active_staff_count": len(staff_rows),
+            "net_profit_afn": net_profit_afn,
+            "accrual_profit_afn": accrual_profit_afn,
+            "platform_wallet_balance_afn": platform_wallet_balance_afn,
+        },
+        "staff": staff_rows,
+        "expenses": expense_rows,
+        "commission_rules": svc.COMMISSION_RULES,
+    }
+
+
+@app.post("/api/cloud/staff")
+def cloud_staff_create(body: StaffCreateBody, db: DB, user: OptionalUser):
+    _forbid_roles(user, "cashier", "customer", "courier")
+    scoped_sid = _scoped_store_id(user)
+    target_sid = scoped_sid or (body.store_id or 1)
+    store = record(db, "SELECT id FROM stores WHERE id=?", (target_sid,))
+    if not store:
+        raise HTTPException(404, "Торговая точка не найдена")
+
+    full_name = (body.full_name or "").strip()
+    if not full_name:
+        raise HTTPException(400, "Укажите ФИО сотрудника")
+    salary = round_afn(float(body.monthly_salary_afn or 0.0))
+    if salary < 0:
+        raise HTTPException(400, "Оклад не может быть отрицательным")
+    hired_at = _normalize_iso_date(body.hired_at, today_kabul())
+    phone = normalize_digits((body.phone or "").strip())
+
+    with transaction(db):
+        cur = db.execute(
+            """INSERT INTO staff_members(
+                store_id, full_name, role_title, phone, monthly_salary_afn, active, hired_at, notes
+            ) VALUES(?,?,?,?,?,1,?,?)""",
+            (target_sid, full_name, (body.role_title or "").strip(), phone, salary, hired_at, (body.notes or "").strip()),
+        )
+        member = record(
+            db,
+            "SELECT sm.*, s.name AS store_name FROM staff_members sm LEFT JOIN stores s ON s.id=sm.store_id WHERE sm.id=?",
+            (cur.lastrowid,),
+        )
+    return {"staff": member}
+
+
+@app.patch("/api/cloud/staff/{staff_id}")
+def cloud_staff_patch(staff_id: int, body: StaffPatchBody, db: DB, user: OptionalUser):
+    _forbid_roles(user, "cashier", "customer", "courier")
+    member = record(db, "SELECT * FROM staff_members WHERE id=?", (staff_id,))
+    if not member:
+        raise HTTPException(404, "Сотрудник не найден")
+    scoped_sid = _scoped_store_id(user)
+    if scoped_sid and member["store_id"] != scoped_sid:
+        raise HTTPException(403, "Доступ разрешён только к сотрудникам своей точки")
+
+    updates: list[str] = []
+    params: list[Any] = []
+    if body.full_name is not None:
+        name = body.full_name.strip()
+        if not name:
+            raise HTTPException(400, "ФИО сотрудника не может быть пустым")
+        updates.append("full_name=?")
+        params.append(name)
+    if body.role_title is not None:
+        updates.append("role_title=?")
+        params.append(body.role_title.strip())
+    if body.phone is not None:
+        updates.append("phone=?")
+        params.append(normalize_digits(body.phone.strip()))
+    if body.monthly_salary_afn is not None:
+        sal = round_afn(float(body.monthly_salary_afn))
+        if sal < 0:
+            raise HTTPException(400, "Оклад не может быть отрицательным")
+        updates.append("monthly_salary_afn=?")
+        params.append(sal)
+    if body.hired_at is not None and body.hired_at.strip():
+        updates.append("hired_at=?")
+        params.append(_normalize_iso_date(body.hired_at, member["hired_at"]))
+    if body.notes is not None:
+        updates.append("notes=?")
+        params.append(body.notes.strip())
+    if body.active is not None:
+        updates.append("active=?")
+        params.append(1 if body.active else 0)
+
+    if updates:
+        params.append(staff_id)
+        with transaction(db):
+            db.execute(f"UPDATE staff_members SET {', '.join(updates)} WHERE id=?", tuple(params))
+
+    updated = record(
+        db,
+        "SELECT sm.*, s.name AS store_name FROM staff_members sm LEFT JOIN stores s ON s.id=sm.store_id WHERE sm.id=?",
+        (staff_id,),
+    )
+    return {"staff": updated}
+
+
+@app.delete("/api/cloud/staff/{staff_id}")
+def cloud_staff_delete(staff_id: int, db: DB, user: OptionalUser):
+    _forbid_roles(user, "cashier", "customer", "courier")
+    member = record(db, "SELECT * FROM staff_members WHERE id=?", (staff_id,))
+    if not member:
+        raise HTTPException(404, "Сотрудник не найден")
+    scoped_sid = _scoped_store_id(user)
+    if scoped_sid and member["store_id"] != scoped_sid:
+        raise HTTPException(403, "Доступ разрешён только к сотрудникам своей точки")
+
+    with transaction(db):
+        db.execute("UPDATE staff_members SET active=0 WHERE id=?", (staff_id,))
+        updated = record(
+            db,
+            "SELECT sm.*, s.name AS store_name FROM staff_members sm LEFT JOIN stores s ON s.id=sm.store_id WHERE sm.id=?",
+            (staff_id,),
+        )
+    return {"ok": True, "staff": updated}
+
+
+@app.post("/api/cloud/staff-expenses")
+def cloud_staff_expense_create(body: StaffExpenseCreateBody, db: DB, user: OptionalUser):
+    _forbid_roles(user, "cashier", "customer", "courier")
+    scoped_sid = _scoped_store_id(user)
+    target_sid = scoped_sid or (body.store_id or 1)
+    store = record(db, "SELECT id FROM stores WHERE id=?", (target_sid,))
+    if not store:
+        raise HTTPException(404, "Торговая точка не найдена")
+
+    category = (body.category or "salary").strip().lower()
+    allowed_cats = {"salary", "advance", "bonus", "transport", "rent_util", "other"}
+    if category not in allowed_cats:
+        raise HTTPException(400, "Допустимые категории: salary, advance, bonus, transport, rent_util, other")
+
+    amount_afn = round_afn(float(body.amount_afn or 0.0))
+    if amount_afn <= 0:
+        raise HTTPException(400, "Сумма расхода должна быть больше 0")
+
+    staff_id = body.staff_id
+    if staff_id is not None:
+        member = record(db, "SELECT * FROM staff_members WHERE id=?", (int(staff_id),))
+        if not member:
+            raise HTTPException(404, "Сотрудник не найден")
+        if member["store_id"] != target_sid:
+            raise HTTPException(403 if scoped_sid else 400, "Сотрудник принадлежит другой торговой точке")
+
+    expense_date = _normalize_iso_date(body.expense_date, today_kabul())
+    created_at = now_utc()
+
+    with transaction(db):
+        cur = db.execute(
+            """INSERT INTO staff_expenses(
+                store_id, staff_id, category, amount_afn, note, expense_date, created_at
+            ) VALUES(?,?,?,?,?,?,?)""",
+            (target_sid, staff_id, category, amount_afn, (body.note or "").strip(), expense_date, created_at),
+        )
+        expense = record(
+            db,
+            """SELECT se.*, sm.full_name AS staff_name, sm.role_title AS staff_role_title,
+                      s.name AS store_name
+               FROM staff_expenses se
+               LEFT JOIN staff_members sm ON sm.id = se.staff_id
+               LEFT JOIN stores s ON s.id = se.store_id
+               WHERE se.id=?""",
+            (cur.lastrowid,),
+        )
+    return {"expense": expense}
+
+
+@app.delete("/api/cloud/staff-expenses/{expense_id}")
+def cloud_staff_expense_delete(expense_id: int, db: DB, user: OptionalUser):
+    _forbid_roles(user, "cashier", "customer", "courier")
+    expense = record(db, "SELECT * FROM staff_expenses WHERE id=?", (expense_id,))
+    if not expense:
+        raise HTTPException(404, "Запись расхода не найдена")
+    scoped_sid = _scoped_store_id(user)
+    if scoped_sid and expense["store_id"] != scoped_sid:
+        raise HTTPException(403, "Доступ разрешён только к расходам своей точки")
+
+    with transaction(db):
+        db.execute("DELETE FROM staff_expenses WHERE id=?", (expense_id,))
+    return {"ok": True, "deleted_id": expense_id}
+
+
 @app.get("/api/uploads/{filename}")
 def get_uploaded_file(filename: str):
     safe = os.path.basename(filename)
@@ -989,10 +1428,20 @@ def pos_receipts(db: DB, user: OptionalUser, store_id: int = 1, limit: int = 30)
     effective_sid = _scoped_store_id(user) or store_id
     rows = records(
         db,
-        "SELECT * FROM receipts WHERE store_id=? ORDER BY seq_no DESC LIMIT ?",
+        """SELECT r.*, s.name AS store_name, s.usd_rate_afn AS store_usd_rate_afn,
+                  COALESCE(nc.name, '') AS nasiya_customer_name
+           FROM receipts r
+           LEFT JOIN stores s ON s.id = r.store_id
+           LEFT JOIN nasiya_customers nc ON nc.id = r.nasiya_customer_id
+           WHERE r.store_id=?
+           ORDER BY r.seq_no DESC LIMIT ?""",
         (effective_sid, limit),
     )
-    return {"receipts": [{**r, "items": json.loads(r["items_json"])} for r in rows]}
+    enriched = []
+    for r in rows:
+        rate = float(r.pop("store_usd_rate_afn", None) or USD_RATE_AFN)
+        enriched.append(svc.enrich_receipt(r, usd_rate=rate))
+    return {"receipts": enriched}
 
 
 @app.delete("/api/pos/receipts/{receipt_id}")
@@ -1470,6 +1919,7 @@ def cloud_overview(db: DB, user: OptionalUser):
             "deposits_held_afn": deposits_held_afn,
         },
         "void_scans": voids,
+        "commission_rules": svc.COMMISSION_RULES,
         "unit_economics": {
             "scanner_cost_usd": 40.0,
             "deposit_50_usd": 20.0,
@@ -1685,6 +2135,415 @@ def cloud_tax_report_xlsx(db: DB, user: OptionalUser, store_id: int = 1, quarter
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+def _normalize_iso_date(raw: str, default: str) -> str:
+    val = (raw or "").strip()
+    if not val:
+        return default
+    candidate = val[:10]
+    try:
+        datetime.strptime(candidate, "%Y-%m-%d")
+    except ValueError as exc:
+        raise HTTPException(400, "Некорректная дата (ожидается YYYY-MM-DD)") from exc
+    return candidate
+
+
+@app.get("/api/cloud/receipts")
+def cloud_receipts(
+    db: DB,
+    user: OptionalUser,
+    store_id: int | None = None,
+    date_from: str = "",
+    date_to: str = "",
+    payment_status: str = "all",
+    q: str = "",
+    limit: int = 120,
+):
+    _forbid_roles(user, "customer", "courier")
+    effective_sid = _scoped_store_id(user) or store_id
+    df = (date_from or "").strip()
+    dt = (date_to or "").strip()
+    pstatus = (payment_status or "all").strip().lower()
+
+    sql = """SELECT r.*, s.name AS store_name, s.usd_rate_afn AS store_usd_rate_afn,
+                    COALESCE(nc.name, '') AS nasiya_customer_name
+             FROM receipts r
+             LEFT JOIN stores s ON s.id = r.store_id
+             LEFT JOIN nasiya_customers nc ON nc.id = r.nasiya_customer_id
+             WHERE 1=1"""
+    args: list[Any] = []
+    if effective_sid:
+        sql += " AND r.store_id=?"
+        args.append(effective_sid)
+    if df:
+        sql += " AND substr(r.created_at, 1, 10) >= ?"
+        args.append(df)
+    if dt:
+        sql += " AND substr(r.created_at, 1, 10) <= ?"
+        args.append(dt)
+    if pstatus == "paid":
+        sql += " AND r.nasiya_afn <= 0.01"
+    elif pstatus == "unpaid":
+        sql += " AND r.nasiya_afn > 0.01"
+    sql += " ORDER BY r.id DESC"
+
+    rows = records(db, sql, tuple(args))
+    q_norm = normalize_digits((q or "").strip()).lower()
+    matched: list[dict] = []
+    for r in rows:
+        rate = float(r.pop("store_usd_rate_afn", None) or USD_RATE_AFN)
+        item = svc.enrich_receipt(r, usd_rate=rate)
+        if pstatus == "partial" and item["payment_status"] != "partial":
+            continue
+        if q_norm:
+            hay = normalize_digits(
+                " ".join([
+                    str(item.get("receipt_no") or ""),
+                    str(item.get("store_name") or ""),
+                    str(item.get("nasiya_customer_name") or ""),
+                    str(item.get("items_json") or ""),
+                ])
+            ).lower()
+            if q_norm not in hay:
+                continue
+        matched.append(item)
+
+    safe_limit = max(1, min(int(limit or 120), 500))
+    summary = {
+        "count": len(matched),
+        "paid_count": sum(1 for r in matched if r["payment_status"] == "paid"),
+        "unpaid_count": sum(1 for r in matched if r["payment_status"] in ("unpaid", "partial")),
+        "total_sum_afn": round_afn(sum(float(r["total_afn"] or 0.0) for r in matched)),
+        "paid_sum_afn": round_afn(sum(float(r["paid_afn"] or 0.0) for r in matched)),
+        "unpaid_sum_afn": round_afn(sum(float(r["unpaid_afn"] or 0.0) for r in matched)),
+        "total_fee_afn": round_afn(sum(float(r["fee_afn"] or 0.0) for r in matched)),
+    }
+    return {
+        "receipts": matched[:safe_limit],
+        "summary": summary,
+        "commission_rules": svc.COMMISSION_RULES,
+    }
+
+
+@app.get("/api/cloud/finance")
+def cloud_finance(
+    db: DB,
+    user: OptionalUser,
+    store_id: int | None = None,
+    date_from: str = "",
+    date_to: str = "",
+):
+    _forbid_roles(user, "cashier", "customer", "courier")
+    effective_sid = _scoped_store_id(user) or store_id
+    df = (date_from or "").strip()
+    dt = (date_to or "").strip()
+
+    rec_sql = """SELECT r.*, s.usd_rate_afn AS store_usd_rate_afn
+                 FROM receipts r
+                 LEFT JOIN stores s ON s.id = r.store_id
+                 WHERE 1=1"""
+    rec_args: list[Any] = []
+    if effective_sid:
+        rec_sql += " AND r.store_id=?"
+        rec_args.append(effective_sid)
+    if df:
+        rec_sql += " AND substr(r.created_at, 1, 10) >= ?"
+        rec_args.append(df)
+    if dt:
+        rec_sql += " AND substr(r.created_at, 1, 10) <= ?"
+        rec_args.append(dt)
+    receipt_rows = records(db, rec_sql, tuple(rec_args))
+
+    total_rev = 0.0
+    paid_rev = 0.0
+    unpaid_nasiya = 0.0
+    total_comm = 0.0
+    for r in receipt_rows:
+        rate = float(r.pop("store_usd_rate_afn", None) or USD_RATE_AFN)
+        pay_info = svc.classify_receipt_payment(r, usd_rate=rate)
+        total_rev += float(r["total_afn"] or 0.0)
+        paid_rev += pay_info["paid_afn"]
+        unpaid_nasiya += pay_info["unpaid_afn"]
+        total_comm += float(r["fee_afn"] or 0.0)
+    total_revenue_afn = round_afn(total_rev)
+    paid_revenue_afn = round_afn(paid_rev)
+    unpaid_nasiya_afn = round_afn(unpaid_nasiya)
+    total_commission_afn = round_afn(total_comm)
+
+    trf_sql = "SELECT * FROM stock_transfers WHERE 1=1"
+    trf_args: list[Any] = []
+    if effective_sid:
+        trf_sql += " AND to_store_id=?"
+        trf_args.append(effective_sid)
+    if df:
+        trf_sql += " AND substr(created_at, 1, 10) >= ?"
+        trf_args.append(df)
+    if dt:
+        trf_sql += " AND substr(created_at, 1, 10) <= ?"
+        trf_args.append(dt)
+    transfer_rows = records(db, trf_sql, tuple(trf_args))
+
+    purchases_total = 0.0
+    for trf in transfer_rows:
+        t_afn = float(trf.get("total_afn") or 0.0)
+        if t_afn == 0.0:
+            try:
+                t_items = json.loads(trf.get("items_json") or "[]")
+            except (TypeError, ValueError):
+                t_items = []
+            t_afn = sum(
+                float(it.get("qty") or 0.0) * float(it.get("unit_cost_afn") or 0.0)
+                for it in t_items
+            )
+        purchases_total += t_afn
+    total_purchases_afn = round_afn(purchases_total)
+
+    staff_sql = """SELECT sm.*, s.name AS store_name
+                   FROM staff_members sm
+                   LEFT JOIN stores s ON s.id = sm.store_id
+                   WHERE sm.active = 1"""
+    staff_args: list[Any] = []
+    if effective_sid:
+        staff_sql += " AND sm.store_id=?"
+        staff_args.append(effective_sid)
+    staff_sql += " ORDER BY sm.store_id ASC, sm.id ASC"
+    staff_rows = records(db, staff_sql, tuple(staff_args))
+    monthly_payroll_afn = round_afn(sum(float(m["monthly_salary_afn"] or 0.0) for m in staff_rows))
+
+    exp_sql = """SELECT se.*, sm.full_name AS staff_name, sm.role_title AS staff_role_title,
+                        s.name AS store_name
+                 FROM staff_expenses se
+                 LEFT JOIN staff_members sm ON sm.id = se.staff_id
+                 LEFT JOIN stores s ON s.id = se.store_id
+                 WHERE 1=1"""
+    exp_args: list[Any] = []
+    if effective_sid:
+        exp_sql += " AND se.store_id=?"
+        exp_args.append(effective_sid)
+    if df:
+        exp_sql += " AND se.expense_date >= ?"
+        exp_args.append(df)
+    if dt:
+        exp_sql += " AND se.expense_date <= ?"
+        exp_args.append(dt)
+    exp_sql += " ORDER BY se.expense_date DESC, se.id DESC"
+    expense_rows = records(db, exp_sql, tuple(exp_args))
+
+    total_staff_expenses_afn = round_afn(sum(float(e["amount_afn"] or 0.0) for e in expense_rows))
+    salary_paid_afn = round_afn(
+        sum(float(e["amount_afn"] or 0.0) for e in expense_rows if e["category"] in ("salary", "advance", "bonus"))
+    )
+    other_expenses_afn = round_afn(
+        sum(float(e["amount_afn"] or 0.0) for e in expense_rows if e["category"] in ("transport", "rent_util", "other"))
+    )
+    net_profit_afn = round_afn(
+        paid_revenue_afn - total_purchases_afn - total_staff_expenses_afn - total_commission_afn
+    )
+    accrual_profit_afn = round_afn(
+        total_revenue_afn - total_purchases_afn - total_staff_expenses_afn - total_commission_afn
+    )
+    if effective_sid:
+        wal_row = record(db, "SELECT COALESCE(SUM(wallet_balance_afn), 0) AS bal FROM stores WHERE id=?", (effective_sid,))
+    else:
+        wal_row = record(db, "SELECT COALESCE(SUM(wallet_balance_afn), 0) AS bal FROM stores")
+    platform_wallet_balance_afn = round_afn(float(wal_row["bal"] if wal_row else 0.0))
+
+    return {
+        "store_id": effective_sid,
+        "date_from": df,
+        "date_to": dt,
+        "summary": {
+            "total_revenue_afn": total_revenue_afn,
+            "paid_revenue_afn": paid_revenue_afn,
+            "unpaid_nasiya_afn": unpaid_nasiya_afn,
+            "receipts_count": len(receipt_rows),
+            "total_commission_afn": total_commission_afn,
+            "total_purchases_afn": total_purchases_afn,
+            "purchases_count": len(transfer_rows),
+            "total_staff_expenses_afn": total_staff_expenses_afn,
+            "salary_paid_afn": salary_paid_afn,
+            "other_expenses_afn": other_expenses_afn,
+            "monthly_payroll_afn": monthly_payroll_afn,
+            "active_staff_count": len(staff_rows),
+            "net_profit_afn": net_profit_afn,
+            "accrual_profit_afn": accrual_profit_afn,
+            "platform_wallet_balance_afn": platform_wallet_balance_afn,
+        },
+        "staff": staff_rows,
+        "expenses": expense_rows,
+        "commission_rules": svc.COMMISSION_RULES,
+    }
+
+
+@app.post("/api/cloud/staff")
+def cloud_staff_create(body: StaffCreateBody, db: DB, user: OptionalUser):
+    _forbid_roles(user, "cashier", "customer", "courier")
+    scoped_sid = _scoped_store_id(user)
+    target_sid = scoped_sid or (body.store_id or 1)
+    store = record(db, "SELECT id FROM stores WHERE id=?", (target_sid,))
+    if not store:
+        raise HTTPException(404, "Торговая точка не найдена")
+
+    full_name = (body.full_name or "").strip()
+    if not full_name:
+        raise HTTPException(400, "Укажите ФИО сотрудника")
+    salary = round_afn(float(body.monthly_salary_afn or 0.0))
+    if salary < 0:
+        raise HTTPException(400, "Оклад не может быть отрицательным")
+    hired_at = _normalize_iso_date(body.hired_at, today_kabul())
+    phone = normalize_digits((body.phone or "").strip())
+
+    with transaction(db):
+        cur = db.execute(
+            """INSERT INTO staff_members(
+                store_id, full_name, role_title, phone, monthly_salary_afn, active, hired_at, notes
+            ) VALUES(?,?,?,?,?,1,?,?)""",
+            (target_sid, full_name, (body.role_title or "").strip(), phone, salary, hired_at, (body.notes or "").strip()),
+        )
+        member = record(
+            db,
+            "SELECT sm.*, s.name AS store_name FROM staff_members sm LEFT JOIN stores s ON s.id=sm.store_id WHERE sm.id=?",
+            (cur.lastrowid,),
+        )
+    return {"staff": member}
+
+
+@app.patch("/api/cloud/staff/{staff_id}")
+def cloud_staff_patch(staff_id: int, body: StaffPatchBody, db: DB, user: OptionalUser):
+    _forbid_roles(user, "cashier", "customer", "courier")
+    member = record(db, "SELECT * FROM staff_members WHERE id=?", (staff_id,))
+    if not member:
+        raise HTTPException(404, "Сотрудник не найден")
+    scoped_sid = _scoped_store_id(user)
+    if scoped_sid and member["store_id"] != scoped_sid:
+        raise HTTPException(403, "Доступ разрешён только к сотрудникам своей точки")
+
+    updates: list[str] = []
+    params: list[Any] = []
+    if body.full_name is not None:
+        name = body.full_name.strip()
+        if not name:
+            raise HTTPException(400, "ФИО сотрудника не может быть пустым")
+        updates.append("full_name=?")
+        params.append(name)
+    if body.role_title is not None:
+        updates.append("role_title=?")
+        params.append(body.role_title.strip())
+    if body.phone is not None:
+        updates.append("phone=?")
+        params.append(normalize_digits(body.phone.strip()))
+    if body.monthly_salary_afn is not None:
+        sal = round_afn(float(body.monthly_salary_afn))
+        if sal < 0:
+            raise HTTPException(400, "Оклад не может быть отрицательным")
+        updates.append("monthly_salary_afn=?")
+        params.append(sal)
+    if body.hired_at is not None and body.hired_at.strip():
+        updates.append("hired_at=?")
+        params.append(_normalize_iso_date(body.hired_at, member["hired_at"]))
+    if body.notes is not None:
+        updates.append("notes=?")
+        params.append(body.notes.strip())
+    if body.active is not None:
+        updates.append("active=?")
+        params.append(1 if body.active else 0)
+
+    if updates:
+        params.append(staff_id)
+        with transaction(db):
+            db.execute(f"UPDATE staff_members SET {', '.join(updates)} WHERE id=?", tuple(params))
+
+    updated = record(
+        db,
+        "SELECT sm.*, s.name AS store_name FROM staff_members sm LEFT JOIN stores s ON s.id=sm.store_id WHERE sm.id=?",
+        (staff_id,),
+    )
+    return {"staff": updated}
+
+
+@app.delete("/api/cloud/staff/{staff_id}")
+def cloud_staff_delete(staff_id: int, db: DB, user: OptionalUser):
+    _forbid_roles(user, "cashier", "customer", "courier")
+    member = record(db, "SELECT * FROM staff_members WHERE id=?", (staff_id,))
+    if not member:
+        raise HTTPException(404, "Сотрудник не найден")
+    scoped_sid = _scoped_store_id(user)
+    if scoped_sid and member["store_id"] != scoped_sid:
+        raise HTTPException(403, "Доступ разрешён только к сотрудникам своей точки")
+
+    with transaction(db):
+        db.execute("UPDATE staff_members SET active=0 WHERE id=?", (staff_id,))
+        updated = record(
+            db,
+            "SELECT sm.*, s.name AS store_name FROM staff_members sm LEFT JOIN stores s ON s.id=sm.store_id WHERE sm.id=?",
+            (staff_id,),
+        )
+    return {"ok": True, "staff": updated}
+
+
+@app.post("/api/cloud/staff-expenses")
+def cloud_staff_expense_create(body: StaffExpenseCreateBody, db: DB, user: OptionalUser):
+    _forbid_roles(user, "cashier", "customer", "courier")
+    scoped_sid = _scoped_store_id(user)
+    target_sid = scoped_sid or (body.store_id or 1)
+    store = record(db, "SELECT id FROM stores WHERE id=?", (target_sid,))
+    if not store:
+        raise HTTPException(404, "Торговая точка не найдена")
+
+    category = (body.category or "salary").strip().lower()
+    allowed_cats = {"salary", "advance", "bonus", "transport", "rent_util", "other"}
+    if category not in allowed_cats:
+        raise HTTPException(400, "Допустимые категории: salary, advance, bonus, transport, rent_util, other")
+
+    amount_afn = round_afn(float(body.amount_afn or 0.0))
+    if amount_afn <= 0:
+        raise HTTPException(400, "Сумма расхода должна быть больше 0")
+
+    staff_id = body.staff_id
+    if staff_id is not None:
+        member = record(db, "SELECT * FROM staff_members WHERE id=?", (int(staff_id),))
+        if not member:
+            raise HTTPException(404, "Сотрудник не найден")
+        if member["store_id"] != target_sid:
+            raise HTTPException(403 if scoped_sid else 400, "Сотрудник принадлежит другой торговой точке")
+
+    expense_date = _normalize_iso_date(body.expense_date, today_kabul())
+    created_at = now_utc()
+
+    with transaction(db):
+        cur = db.execute(
+            """INSERT INTO staff_expenses(
+                store_id, staff_id, category, amount_afn, note, expense_date, created_at
+            ) VALUES(?,?,?,?,?,?,?)""",
+            (target_sid, staff_id, category, amount_afn, (body.note or "").strip(), expense_date, created_at),
+        )
+        expense = record(
+            db,
+            """SELECT se.*, sm.full_name AS staff_name, sm.role_title AS staff_role_title,
+                      s.name AS store_name
+               FROM staff_expenses se
+               LEFT JOIN staff_members sm ON sm.id = se.staff_id
+               LEFT JOIN stores s ON s.id = se.store_id
+               WHERE se.id=?""",
+            (cur.lastrowid,),
+        )
+    return {"expense": expense}
+
+
+@app.delete("/api/cloud/staff-expenses/{expense_id}")
+def cloud_staff_expense_delete(expense_id: int, db: DB, user: OptionalUser):
+    _forbid_roles(user, "cashier", "customer", "courier")
+    expense = record(db, "SELECT * FROM staff_expenses WHERE id=?", (expense_id,))
+    if not expense:
+        raise HTTPException(404, "Запись расхода не найдена")
+    scoped_sid = _scoped_store_id(user)
+    if scoped_sid and expense["store_id"] != scoped_sid:
+        raise HTTPException(403, "Доступ разрешён только к расходам своей точки")
+
+    with transaction(db):
+        db.execute("DELETE FROM staff_expenses WHERE id=?", (expense_id,))
+    return {"ok": True, "deleted_id": expense_id}
 
 
 # ---------------------------------------------------------------------------

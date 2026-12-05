@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "ТезМаркет",
-  "short_name": "ТезМаркет",
-  "description": "Доставка, касса и склад ТезМаркет",
+  "name": "MS GO — Касса, склад и доставка",
+  "short_name": "MS GO",
+  "description": "Касса, склад и доставка MS GO",
   "lang": "ru",
   "dir": "auto",
   "start_url": "/",
