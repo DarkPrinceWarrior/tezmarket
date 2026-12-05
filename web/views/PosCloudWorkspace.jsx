@@ -135,6 +135,7 @@ export function PosWorkspace(props) {
           dir={dir}
           t={t}
           activeStoreId={Number(activeStoreId || 1)}
+          activeStore={activeStore}
           currentUser={currentUser}
           onReloadStoreData={loadStoreData}
         />
@@ -157,6 +158,7 @@ export function PosWorkspace(props) {
           dir={dir}
           t={t}
           activeStoreId={Number(activeStoreId || 1)}
+          activeStore={activeStore}
           stores={stores}
           onReloadStoreData={loadStoreData}
         />

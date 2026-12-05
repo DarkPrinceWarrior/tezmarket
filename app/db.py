@@ -53,7 +53,7 @@ CREATE TABLE IF NOT EXISTS stores (
     name_fa TEXT NOT NULL DEFAULT '',
     name_ps TEXT NOT NULL DEFAULT '',
     name_en TEXT NOT NULL DEFAULT '',
-    store_type TEXT NOT NULL CHECK(store_type IN ('darkstore','supermarket','pharmacy','minimarket')),
+    store_type TEXT NOT NULL CHECK(store_type IN ('darkstore','supermarket','pharmacy','minimarket','retail','hardware','bakery_cafe','wholesale')),
     nahia TEXT NOT NULL,
     address TEXT NOT NULL,
     tin TEXT NOT NULL DEFAULT '',
@@ -93,7 +93,7 @@ CREATE TABLE IF NOT EXISTS products (
     name_fa TEXT NOT NULL,
     name_ps TEXT NOT NULL,
     name_en TEXT NOT NULL,
-    category TEXT NOT NULL CHECK(category IN ('bakery','hot_food','grocery','fruits','dairy_meat','pharmacy')),
+    category TEXT NOT NULL CHECK(category IN ('general','bakery','hot_food','grocery','fruits','dairy_meat','pharmacy','beverages','household','hardware','electronics')),
     price_afn REAL NOT NULL CHECK(price_afn >= 0),
     wholesale_usd REAL NOT NULL DEFAULT 0 CHECK(wholesale_usd >= 0),
     unit TEXT NOT NULL CHECK(unit IN ('unit','kg','seer','pack')) DEFAULT 'unit',
@@ -282,10 +282,15 @@ CREATE TABLE IF NOT EXISTS wallet_topups (
 CREATE TABLE IF NOT EXISTS stock_transfers (
     id INTEGER PRIMARY KEY,
     transfer_no TEXT NOT NULL UNIQUE,
+    invoice_type TEXT NOT NULL DEFAULT 'transfer',
     from_location TEXT NOT NULL,
+    supplier_name TEXT NOT NULL DEFAULT '',
     to_store_id INTEGER NOT NULL REFERENCES stores(id),
     status TEXT NOT NULL CHECK(status IN ('in_transit','received','discrepancy')) DEFAULT 'in_transit',
     items_json TEXT NOT NULL,
+    total_afn REAL NOT NULL DEFAULT 0,
+    receipt_photo_url TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
     discrepancy_note TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     received_at TEXT
@@ -388,6 +393,26 @@ def compute_receipt_hash(prev_hash: str, receipt_no: str, store_id: int, total_a
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def get_uploads_dir(path=None) -> Path:
+    d = get_db_path(path).parent / "uploads"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _ensure_migrations(db: sqlite3.Connection):
+    cols = {r[1] for r in db.execute("PRAGMA table_info(stock_transfers)").fetchall()}
+    additions = [
+        ("invoice_type", "TEXT NOT NULL DEFAULT 'transfer'"),
+        ("supplier_name", "TEXT NOT NULL DEFAULT ''"),
+        ("total_afn", "REAL NOT NULL DEFAULT 0"),
+        ("receipt_photo_url", "TEXT NOT NULL DEFAULT ''"),
+        ("notes", "TEXT NOT NULL DEFAULT ''"),
+    ]
+    for col, ddl in additions:
+        if col not in cols:
+            db.execute(f"ALTER TABLE stock_transfers ADD COLUMN {col} {ddl}")
+
+
 def ensure_initialized(db: sqlite3.Connection):
     row = db.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name='settings'"
@@ -395,9 +420,11 @@ def ensure_initialized(db: sqlite3.Connection):
     if row:
         seeded = db.execute("SELECT value FROM settings WHERE key='seeded'").fetchone()
         if seeded and seeded[0] == "1":
+            _ensure_migrations(db)
             return
     db.execute("PRAGMA journal_mode=WAL")
     db.executescript(SCHEMA)
+    _ensure_migrations(db)
     from .seed import seed
     with transaction(db):
         seed(db)

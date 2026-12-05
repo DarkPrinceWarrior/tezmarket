@@ -248,6 +248,11 @@ def seed(db: sqlite3.Connection):
             )
             if not include:
                 continue
+            min_stock = 5.0
+            if sku in ("PHM-007", "PHM-005", "PHM-001"):
+                min_stock = float(stock_qty) + 4.0
+            elif sku in ("GRC-003", "DRM-002", "BAK-003"):
+                min_stock = float(stock_qty) + 5.0
             cur = db.execute(
                 """INSERT INTO products(
                     store_id, sku, barcode, name_ru, name_fa, name_ps, name_en, category,
@@ -259,7 +264,7 @@ def seed(db: sqlite3.Connection):
                     store_id, f"S{store_id}-{sku}", barcode, name_ru, name_fa, name_ps, name_en,
                     category, price_afn, wholesale_usd, unit, blisters_per_pack, inn_generic,
                     dosage, form, afda_reg_no, halal_certified, thermobox_temp_c,
-                    now_iso if thermobox_temp_c else None, image_url, stock_qty, 5.0, is_featured,
+                    now_iso if thermobox_temp_c else None, image_url, stock_qty, min_stock, is_featured,
                 ),
             )
             product_id_map[(store_id, sku)] = cur.lastrowid

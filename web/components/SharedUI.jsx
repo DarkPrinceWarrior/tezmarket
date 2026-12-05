@@ -1185,9 +1185,9 @@ export function StatStrip({ items = [], label, className = '' }) {
             )}
           </>
         );
-        const cls = `stat-item ${tone}`.trim();
+        const cls = `stat-item ${tone}${item.active ? ' is-active' : ''}`.trim();
         return typeof item.onClick === 'function' ? (
-          <button key={item.key || i} type="button" className={cls} onClick={item.onClick}>
+          <button key={item.key || i} type="button" className={cls} aria-pressed={item.active ? 'true' : undefined} onClick={item.onClick}>
             {inner}
           </button>
         ) : (

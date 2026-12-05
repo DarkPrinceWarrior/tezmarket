@@ -84,3 +84,71 @@ def build_tax_report_xlsx(report: dict, receipts: list[dict]) -> BytesIO:
     wb.save(output)
     output.seek(0)
     return output
+
+
+def build_reorder_xlsx(store: dict, items: list[dict], lang: str = "ru") -> BytesIO:
+    wb = Workbook()
+    ws = wb.active
+    titles = {
+        "ru": ("Заказ на склад", ["№", "SKU", "Штрихкод", "Наименование", "Остаток", "Минимум", "Заказать", "Ед.", "Закуп (AFN)", "Сумма (AFN)"]),
+        "en": ("Purchase Order", ["#", "SKU", "Barcode", "Product", "In Stock", "Min Stock", "Order Qty", "Unit", "Unit Cost (AFN)", "Line Total (AFN)"]),
+        "fa": ("لیست سفارش", ["شماره", "کد", "بارکد", "نام جنس", "موجودی", "حداقل", "تعداد سفارش", "واحد", "قیمت خرید (؋)", "جمع (؋)"]),
+        "ps": ("د سپارښت لیست", ["شمېره", "کوډ", "بارکډ", "توکی", "شتون", "لږترلږه", "سپارښت", "واحد", "د پیر بیه (؋)", "ټول (؋)"]),
+    }
+    sheet_title, headers = titles.get(lang, titles["ru"])
+    ws.title = sheet_title[:31]
+
+    _append_safe_row(ws, headers)
+    _style_header(ws, "0E0F12")
+
+    grand_total = 0.0
+    total_qty = 0.0
+    for idx, item in enumerate(items, 1):
+        order_qty = float(item.get("order_qty") or 0)
+        if order_qty <= 0:
+            continue
+        unit_cost = float(item.get("unit_cost_afn") or 0)
+        line_total = round(order_qty * unit_cost, 2)
+        grand_total += line_total
+        total_qty += order_qty
+        _append_safe_row(
+            ws,
+            [
+                idx,
+                item.get("sku") or "",
+                item.get("barcode") or "",
+                item.get("name") or "",
+                round(float(item.get("stock_qty") or 0), 2),
+                round(float(item.get("min_stock_qty") or 0), 2),
+                round(order_qty, 2),
+                item.get("unit") or "unit",
+                round(unit_cost, 2),
+                line_total,
+            ],
+        )
+
+    _append_safe_row(
+        ws,
+        [
+            "",
+            store.get("code") or "",
+            "",
+            f"{store.get('name') or 'TezMarket'} — TOTAL",
+            "",
+            "",
+            round(total_qty, 2),
+            "",
+            "",
+            round(grand_total, 2),
+        ],
+    )
+    for cell in ws[ws.max_row]:
+        cell.font = Font(bold=True)
+    ws.freeze_panes = "A2"
+    if ws.max_row >= 1:
+        ws.auto_filter.ref = f"A1:J{max(1, ws.max_row - 1)}"
+
+    output = BytesIO()
+    wb.save(output)
+    output.seek(0)
+    return output

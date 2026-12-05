@@ -1,5 +1,6 @@
-import { useEffect, useRef } from 'react';
-import { DataCard, DataCardList, DropdownSelect, EmptyState, Segmented } from './SharedUI.jsx';
+import { useEffect, useRef, useState } from 'react';
+import { DataCard, DataCardList, DropdownSelect, EmptyState, Modal, Segmented } from './SharedUI.jsx';
+import { apiFetch } from '../api.js';
 import { LANGUAGES } from '../i18n.js';
 
 export function NavIcon({ id, size = 22 }) {
@@ -48,6 +49,26 @@ export function NavIcon({ id, size = 22 }) {
         <svg {...svgProps}>
           <rect x="3" y="5" width="18" height="14" rx="3" />
           <path d="M12 9v6M9 12h6" />
+        </svg>
+      );
+    case 'pos:catalog':
+      return (
+        <svg {...svgProps}>
+          <rect x="3" y="4" width="18" height="16" rx="2.5" />
+          <path d="M8 9h8M8 13h8M8 17h5" />
+        </svg>
+      );
+    case 'sun':
+      return (
+        <svg {...svgProps}>
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+        </svg>
+      );
+    case 'moon':
+      return (
+        <svg {...svgProps}>
+          <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
         </svg>
       );
     case 'pos:nasiya':
@@ -142,7 +163,7 @@ export function BrandMark({ size = 32 }) {
         strokeLinejoin="round"
       />
       <path d="M16 15.5v-2.25a4 4 0 0 1 8 0v2.25" stroke="#FFFFFF" strokeWidth="2.15" strokeLinecap="round" />
-      <path d="M21.4 18.9 18 23.4h2.8l-.85 3.8 3.45-4.4h-2.75l.75-3.9Z" fill="#FF335F" />
+      <path d="M21.4 18.9 18 23.4h2.8l-.85 3.8 3.45-4.4h-2.75l.75-3.9Z" style={{ fill: 'var(--brand-accent, #B23E25)' }} />
     </svg>
   );
 }
@@ -270,6 +291,8 @@ export function ProfilePage({
   t,
   lang,
   setLang,
+  theme = 'light',
+  setTheme,
   isGuest,
   displayName,
   roleLabel,
@@ -280,6 +303,7 @@ export function ProfilePage({
   getRoleLabel,
   onPersona,
   onSignOut,
+  onOpenRegister,
   storeOptions,
   activeStoreId,
   setActiveStoreId,
@@ -289,6 +313,10 @@ export function ProfilePage({
   onUssd,
 }) {
   const langOptions = LANGUAGES.map((l) => ({ value: l.code, label: l.label }));
+  const themeOptions = [
+    { value: 'light', label: ts('themeLight') },
+    { value: 'dark', label: ts('themeDark') },
+  ];
 
   const personaList = (
     <div className="m-group" role="listbox" aria-label={t('auth.persona')}>
@@ -332,6 +360,17 @@ export function ProfilePage({
           <h2>{brandName}</h2>
           <p>{ts('signInHint')}</p>
         </div>
+        {onOpenRegister && (
+          <button
+            type="button"
+            className="btn btn--primary"
+            style={{ width: '100%', minHeight: 46 }}
+            data-testid="open-register-business-btn"
+            onClick={onOpenRegister}
+          >
+            + {ts('registerBusinessBtn')}
+          </button>
+        )}
         {personaList}
       </section>
     );
@@ -353,6 +392,25 @@ export function ProfilePage({
         <h3>{ts('language')}</h3>
         <Segmented options={langOptions} value={lang} onChange={setLang} ariaLabel={t('auth.language')} className="m-lang" />
       </div>
+
+      {typeof setTheme === 'function' && (
+        <div className="m-section">
+          <h3>{ts('themeLabel')}</h3>
+          <Segmented options={themeOptions} value={theme} onChange={setTheme} ariaLabel={ts('themeLabel')} />
+        </div>
+      )}
+
+      {onOpenRegister && (
+        <button
+          type="button"
+          className="btn btn--primary"
+          style={{ width: '100%', minHeight: 46 }}
+          data-testid="open-register-business-btn"
+          onClick={onOpenRegister}
+        >
+          + {ts('registerBusinessBtn')}
+        </button>
+      )}
 
       {storeOptions.length > 1 && (
         <div className="m-section">
@@ -438,5 +496,194 @@ export function Notice({ text, actionLabel, onAction }) {
         }
       />
     </div>
+  );
+}
+
+const DEFAULT_NAHIAS = [
+  'Shahr-e-Naw',
+  'Wazir Akbar Khan',
+  'Kart-e-Char',
+  'Khairkhana',
+  'Macroyan-3',
+  'Dasht-e-Barchi',
+  'Kote Sangi',
+  'Arzan Qimat',
+];
+
+export function RegisterBusinessModal({ open, onClose, lang, dir, ts, nahias = [], onRegistered }) {
+  const [storeType, setStoreType] = useState('supermarket');
+  const [storeName, setStoreName] = useState('');
+  const [ownerName, setOwnerName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('Ashna!2026');
+  const [phone, setPhone] = useState('+93700');
+  const [nahia, setNahia] = useState('Shahr-e-Naw');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+
+  const bizTypes = ts('bizTypes') || {};
+  const typeOptions = Object.keys(bizTypes).map((k) => ({
+    value: k,
+    label: bizTypes[k],
+  }));
+
+  const nahiaOptions = (nahias.length > 0 ? nahias : DEFAULT_NAHIAS.map((s) => ({ slug: s, name_ru: s, name_en: s }))).map((n) => ({
+    value: n.slug || n.name_en || n.id,
+    label: n[`name_${lang}`] || n.name_ru || n.name_en || n.slug || String(n),
+  }));
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
+    if (!storeName.trim() || !ownerName.trim() || !email.trim()) {
+      setError(lang === 'en' ? 'Please fill in business name, your name, and email' : 'Заполните название предприятия, имя и email');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await apiFetch('/api/auth/register', {
+        method: 'POST',
+        body: {
+          store_type: storeType,
+          store_name: storeName.trim(),
+          name: ownerName.trim(),
+          email: email.trim().toLowerCase(),
+          password,
+          phone: phone.trim(),
+          nahia,
+        },
+      });
+      if (typeof onRegistered === 'function') {
+        await onRegistered(res);
+      }
+      setStoreName('');
+      setOwnerName('');
+      setEmail('');
+      onClose?.();
+    } catch (err) {
+      setError(err?.message || 'Registration failed');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={ts('registerBusinessTitle')}
+      subtitle={ts('registerBusinessSub')}
+      dir={dir}
+      size="md"
+      footer={
+        <div style={{ display: 'flex', gap: 10, width: '100%' }}>
+          <button type="button" className="btn btn--secondary" style={{ flex: 1, minHeight: 44 }} onClick={onClose}>
+            {ts('back')}
+          </button>
+          <button
+            type="submit"
+            form="register-business-form"
+            className="btn btn--primary"
+            style={{ flex: 2, minHeight: 44 }}
+            disabled={submitting}
+            data-testid="register-business-submit"
+          >
+            {submitting ? '…' : ts('registerSubmit')}
+          </button>
+        </div>
+      }
+    >
+      <form id="register-business-form" onSubmit={handleSubmit} style={{ display: 'grid', gap: 14 }}>
+        <div className="field">
+          <label htmlFor="reg-biz-type">{ts('bizTypeLabel')}</label>
+          <DropdownSelect
+            id="reg-biz-type"
+            data-testid="register-biz-type-select"
+            ariaLabel={ts('bizTypeLabel')}
+            value={storeType}
+            onValueChange={setStoreType}
+            options={typeOptions}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="reg-biz-name">{ts('bizNameLabel')}</label>
+          <input
+            id="reg-biz-name"
+            type="text"
+            value={storeName}
+            onChange={(e) => setStoreName(e.target.value)}
+            placeholder={ts('bizNamePh')}
+            required
+            data-testid="register-biz-name-input"
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="reg-owner-name">{ts('ownerNameLabel')}</label>
+          <input
+            id="reg-owner-name"
+            type="text"
+            value={ownerName}
+            onChange={(e) => setOwnerName(e.target.value)}
+            placeholder={ts('ownerNamePh')}
+            required
+            data-testid="register-owner-name-input"
+          />
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12 }}>
+          <div className="field">
+            <label htmlFor="reg-email">{ts('emailLabel')}</label>
+            <input
+              id="reg-email"
+              type="email"
+              dir="ltr"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="owner@shop.af"
+              required
+              data-testid="register-email-input"
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="reg-password">{ts('passwordLabel')}</label>
+            <input
+              id="reg-password"
+              type="password"
+              dir="ltr"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              minLength={4}
+              required
+            />
+          </div>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12 }}>
+          <div className="field">
+            <label htmlFor="reg-phone">{ts('phoneLabel')}</label>
+            <input
+              id="reg-phone"
+              type="tel"
+              dir="ltr"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="reg-nahia">{ts('nahiaLabel')}</label>
+            <DropdownSelect
+              id="reg-nahia"
+              ariaLabel={ts('nahiaLabel')}
+              value={nahia}
+              onValueChange={setNahia}
+              options={nahiaOptions}
+            />
+          </div>
+        </div>
+        {error && (
+          <div role="alert" style={{ color: 'var(--danger)', fontSize: 13, fontWeight: 500 }}>
+            {error}
+          </div>
+        )}
+      </form>
+    </Modal>
   );
 }

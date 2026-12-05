@@ -292,11 +292,14 @@ def create_quick_sku(db: sqlite3.Connection, payload: dict, role: str = "operato
         raise RuleViolation(400, "Цена продажи в AFN должна быть больше 0")
 
     stock_qty = float(payload.get("stock_qty") if payload.get("stock_qty") is not None else 20.0)
+    min_stock_qty = float(payload.get("min_stock_qty") if payload.get("min_stock_qty") is not None else 5.0)
+    if min_stock_qty < 0:
+        min_stock_qty = 0.0
     name_ru = (payload.get("name_ru") or (master["name_ru"] if master else f"Новый товар {barcode}")).strip()
     name_fa = (payload.get("name_fa") or (master["name_fa"] if master else name_ru)).strip()
     name_ps = (payload.get("name_ps") or (master["name_ps"] if master else name_fa)).strip()
     name_en = (payload.get("name_en") or (master["name_en"] if master else name_ru)).strip()
-    category = payload.get("category") or (master["category"] if master else "grocery")
+    category = payload.get("category") or (master["category"] if master else "general")
     unit = payload.get("unit") or (master["unit"] if master else "unit")
     wholesale_usd = float(payload.get("wholesale_usd") or (master["wholesale_usd"] if master else round(price_afn / USD_RATE_AFN * 0.8, 2)))
     blisters_per_pack = int(payload.get("blisters_per_pack") or (master["blisters_per_pack"] if master else 1))
@@ -307,9 +310,9 @@ def create_quick_sku(db: sqlite3.Connection, payload: dict, role: str = "operato
     existing = _find_product_by_barcode(db, store_id, barcode)
     if existing:
         db.execute(
-            """UPDATE products SET price_afn=?, stock_qty=stock_qty+?, name_ru=?, name_fa=?
+            """UPDATE products SET price_afn=?, stock_qty=stock_qty+?, min_stock_qty=?, name_ru=?, name_fa=?
                WHERE id=?""",
-            (price_afn, stock_qty, name_ru, name_fa, existing["id"]),
+            (price_afn, stock_qty, min_stock_qty, name_ru, name_fa, existing["id"]),
         )
         updated = record(db, "SELECT * FROM products WHERE id=?", (existing["id"],))
         return sanitize_product(updated, role)
@@ -320,11 +323,11 @@ def create_quick_sku(db: sqlite3.Connection, payload: dict, role: str = "operato
             store_id, sku, barcode, name_ru, name_fa, name_ps, name_en, category,
             price_afn, wholesale_usd, unit, blisters_per_pack, inn_generic,
             afda_reg_no, halal_certified, image_url, stock_qty, min_stock_qty, is_featured, active
-        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,5,1,1)""",
+        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?,1)""",
         (
             store_id, sku, barcode, name_ru, name_fa, name_ps, name_en, category,
             price_afn, wholesale_usd, unit, blisters_per_pack, inn_generic,
-            afda_reg_no, image_url, stock_qty,
+            afda_reg_no, image_url, stock_qty, min_stock_qty, 1,
         ),
     )
     created = record(db, "SELECT * FROM products WHERE id=?", (cur.lastrowid,))

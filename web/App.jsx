@@ -9,6 +9,7 @@ import {
   Notice,
   NotificationsPage,
   ProfilePage,
+  RegisterBusinessModal,
   SectionStrip,
 } from './components/MobileShell.jsx';
 import { LANGUAGES, createT } from './i18n.js';
@@ -173,6 +174,22 @@ export default function App() {
     return LANGUAGES.some((l) => l.code === saved) ? saved : 'ru';
   });
 
+  const [theme, setThemeState] = useState(() => {
+    const saved = readPref('tez_theme', 'light');
+    return saved === 'dark' ? 'dark' : 'light';
+  });
+  const [registerOpen, setRegisterOpen] = useState(false);
+
+  const setTheme = useCallback((next) => {
+    const valid = next === 'dark' ? 'dark' : 'light';
+    setThemeState(valid);
+    writePref('tez_theme', valid);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
+
   const [mobileFrame, setMobileFrameState] = useState(() => {
     return readPref(PREF_FRAME_KEY, 'false') === 'true';
   });
@@ -334,6 +351,9 @@ export default function App() {
         if (!cancelled && meResp) {
           const meUser = meResp.user || meResp;
           setCurrentUser(meUser);
+          if (meUser?.store_id) {
+            setActiveStoreId(Number(meUser.store_id));
+          }
           if (meUser?.role === 'pharmacist') {
             setPosTab('pharmacy');
           } else if (meUser?.role === 'cashier') {
@@ -433,6 +453,12 @@ export default function App() {
     }
   };
 
+  const activeStoreObj = useMemo(() => {
+    const list = bootstrapData?.stores || [];
+    return list.find((s) => Number(s.id) === Number(activeStoreId)) || bootstrapData?.active_store || list[0] || null;
+  }, [bootstrapData, activeStoreId]);
+  const isPharmacyStore = activeStoreObj?.store_type === 'pharmacy';
+
   const navGroups = useMemo(
     () => [
       {
@@ -452,7 +478,13 @@ export default function App() {
         items: [
           { id: 'pos:register', label: t('pos.tab.register'), workspace: 'pos', posTab: 'register' },
           { id: 'pos:express_pick', label: t('pos.tab.expressPick'), workspace: 'pos', posTab: 'express_pick' },
-          { id: 'pos:pharmacy', label: t('pos.tab.pharmacy'), workspace: 'pos', posTab: 'pharmacy' },
+          {
+            id: 'pos:pharmacy',
+            icon: isPharmacyStore ? 'pos:pharmacy' : 'pos:catalog',
+            label: isPharmacyStore ? t('pos.tab.pharmacy') : createShellT(lang)('tabCatalog'),
+            workspace: 'pos',
+            posTab: 'pharmacy',
+          },
           { id: 'pos:nasiya', label: t('pos.tab.nasiya'), workspace: 'pos', posTab: 'nasiya' },
           { id: 'pos:transfers', label: t('pos.tab.transfers'), workspace: 'pos', posTab: 'transfers' },
         ],
@@ -466,7 +498,7 @@ export default function App() {
         ],
       },
     ],
-    [t]
+    [t, isPharmacyStore, lang]
   );
 
   const currentSectionTitle = useMemo(() => {
@@ -475,7 +507,7 @@ export default function App() {
       const posMap = {
         register: t('pos.tab.register'),
         express_pick: t('pos.tab.expressPick'),
-        pharmacy: t('pos.tab.pharmacy'),
+        pharmacy: isPharmacyStore ? t('pos.tab.pharmacy') : createShellT(lang)('tabCatalog'),
         nasiya: t('pos.tab.nasiya'),
         transfers: t('pos.tab.transfers'),
       };
@@ -483,7 +515,7 @@ export default function App() {
     }
     if (workspace === 'courier') return t('nav.courier');
     return t('nav.cloud');
-  }, [workspace, posTab, t]);
+  }, [workspace, posTab, t, isPharmacyStore, lang]);
 
   const getRoleLabel = useCallback(
     (role) => {
@@ -639,7 +671,10 @@ export default function App() {
     [navGroups, allowed]
   );
 
-  const posSectionLabel = (tab) => ts(POS_TAB_DEFS.find((d) => d.tab === tab)?.label || 'tabRegister');
+  const posSectionLabel = (tab) => {
+    if (tab === 'pharmacy') return isPharmacyStore ? ts('tabPharmacy') : ts('tabCatalog');
+    return ts(POS_TAB_DEFS.find((d) => d.tab === tab)?.label || 'tabRegister');
+  };
   const hasMore = userRoleCode === 'operator' || userRoleCode === 'owner';
   const posNavForRole = userRoleCode === 'cashier' || userRoleCode === 'pharmacist';
 
@@ -649,12 +684,33 @@ export default function App() {
     onSwitchWorkspace(ws);
   };
 
+  const handleRegisteredBusiness = useCallback(
+    async (res) => {
+      if (res?.token) setAuthToken(res.token);
+      if (res?.user) setCurrentUser(res.user);
+      const newStoreId = Number(res?.store?.id || res?.user?.store_id || 1);
+      setActiveStoreId(newStoreId);
+      try {
+        const usersResp = await apiFetch('/api/auth/demo-users');
+        setDemoUsers(usersResp?.users || []);
+      } catch {
+        // ignore
+      }
+      await onRefreshBootstrap(newStoreId);
+      setScreen(null);
+      setPosTab('register');
+      onSwitchWorkspace('pos');
+    },
+    [onRefreshBootstrap, onSwitchWorkspace, setPosTab]
+  );
+
   const bottomItems = (() => {
     if (!isMobile) return [];
     if (posNavForRole) {
       return POS_TAB_DEFS.map((d) => ({
         id: `pos:${d.tab}`,
-        label: ts(d.label),
+        icon: d.tab === 'pharmacy' ? (isPharmacyStore ? 'pos:pharmacy' : 'pos:catalog') : `pos:${d.tab}`,
+        label: posSectionLabel(d.tab),
         active: !screen && workspace === 'pos' && posTab === d.tab,
         onClick: () => goWorkspace('pos', d.tab),
       }));
@@ -687,7 +743,7 @@ export default function App() {
     isMobile && hasMore && workspace === 'pos' && !screen
       ? POS_TAB_DEFS.map((d) => ({
           id: d.tab,
-          label: ts(d.label),
+          label: posSectionLabel(d.tab),
           active: posTab === d.tab,
           onClick: () => setPosTab(d.tab),
         }))
@@ -799,6 +855,8 @@ export default function App() {
         t={t}
         lang={lang}
         setLang={setLang}
+        theme={theme}
+        setTheme={setTheme}
         isGuest={isGuest}
         displayName={displayName}
         roleLabel={roleLabel}
@@ -809,6 +867,7 @@ export default function App() {
         getRoleLabel={getRoleLabel}
         onPersona={handlePersonaChange}
         onSignOut={() => handlePersonaChange('')}
+        onOpenRegister={() => setRegisterOpen(true)}
         storeOptions={storeOptions}
         activeStoreId={activeStoreId}
         setActiveStoreId={setActiveStoreId}
@@ -863,6 +922,15 @@ export default function App() {
           </div>
         </main>
         <BottomNav items={bottomItems} label={t('nav.mainNavigation')} />
+        <RegisterBusinessModal
+          open={registerOpen}
+          onClose={() => setRegisterOpen(false)}
+          lang={lang}
+          dir={dir}
+          ts={ts}
+          nahias={bootstrapData?.nahias || []}
+          onRegistered={handleRegisteredBusiness}
+        />
       </div>
     );
   }
@@ -959,7 +1027,7 @@ export default function App() {
                           onSwitchWorkspace(item.workspace);
                         }}
                       >
-                        <NavIcon id={item.id} size={18} />
+                        <NavIcon id={item.icon || item.id} size={18} />
                         <span className="nav-text">{item.label}</span>
                       </button>
                     );
@@ -1128,6 +1196,18 @@ export default function App() {
                 );
               })}
             </div>
+
+            <button
+              type="button"
+              className="icon-button"
+              onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+              aria-label={ts('themeLabel')}
+              title={theme === 'dark' ? ts('themeLight') : ts('themeDark')}
+              style={{ width: 36, height: 36, minHeight: 36 }}
+              data-testid="topbar-theme-toggle"
+            >
+              <NavIcon id={theme === 'dark' ? 'sun' : 'moon'} size={17} />
+            </button>
 
             {bellProps && (
               <button
@@ -1440,6 +1520,20 @@ export default function App() {
                     </div>
                   </details>
                 )}
+                <div style={{ paddingTop: 8, borderTop: '1px solid var(--line-subtle)' }}>
+                  <button
+                    type="button"
+                    className="btn btn--primary"
+                    style={{ width: '100%', minHeight: 38, fontSize: 13 }}
+                    data-testid="topbar-register-business-btn"
+                    onClick={() => {
+                      closeProfilePopover();
+                      setRegisterOpen(true);
+                    }}
+                  >
+                    + {ts('registerBusinessBtn')}
+                  </button>
+                </div>
               </div>
             </details>
           </div>
@@ -1455,6 +1549,15 @@ export default function App() {
           </div>
         </main>
       </div>
+      <RegisterBusinessModal
+        open={registerOpen}
+        onClose={() => setRegisterOpen(false)}
+        lang={lang}
+        dir={dir}
+        ts={ts}
+        nahias={bootstrapData?.nahias || []}
+        onRegistered={handleRegisteredBusiness}
+      />
     </div>
   );
 }

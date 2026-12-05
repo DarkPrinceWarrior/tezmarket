@@ -585,3 +585,118 @@ def test_seer_unit_bakery_void_scan_quick_switch_and_agent_limit(client: TestCli
     )
     assert void.status_code == 200
     assert void.json()["logged"] is True
+
+
+def test_enterprise_registration_reorder_and_photo_invoice(client: TestClient):
+    """Verify enterprise registration with business type, min_stock_qty auto-reorder + Excel export, and multi-item photo-report invoices."""
+    # 1. Register new hardware enterprise -> store_type == hardware, role == owner
+    reg = client.post(
+        "/api/auth/register",
+        json={
+            "name": "Саид Амин",
+            "email": "said.hardware@kabul.af",
+            "password": "TestPassword!2026",
+            "phone": "+93700889911",
+            "store_name": "Кабул Инструмент",
+            "store_type": "hardware",
+            "nahia": "Shahr-e-Naw",
+        },
+    )
+    assert reg.status_code == 200, reg.text
+    reg_data = reg.json()
+    assert reg_data["store"]["store_type"] == "hardware"
+    assert reg_data["user"]["role"] == "owner"
+    store_id = reg_data["store"]["id"]
+    headers = {"Authorization": f"Bearer {reg_data['token']}"}
+
+    # 2. Add new product with min_stock_qty=10, stock_qty=10 -> automatically in reorder queue!
+    created = client.post(
+        "/api/pos/products",
+        json={
+            "store_id": store_id,
+            "name_ru": "Молоток 500г",
+            "price_afn": 250.0,
+            "stock_qty": 10.0,
+            "min_stock_qty": 10.0,
+            "unit": "unit",
+        },
+        headers=headers,
+    )
+    assert created.status_code == 200, created.text
+    hammer = created.json()["product"]
+    assert hammer["min_stock_qty"] == 10.0
+
+    reorder = client.get("/api/pos/reorder", params={"store_id": store_id}, headers=headers)
+    assert reorder.status_code == 200
+    low_ids = {p["id"] for p in reorder.json()["low_stock_items"]}
+    assert hammer["id"] in low_ids
+
+    # 3. Export Excel reorder list
+    xlsx = client.post(
+        "/api/pos/reorder/export.xlsx",
+        json={
+            "store_id": store_id,
+            "lang": "ru",
+            "items": [
+                {
+                    "sku": hammer["sku"],
+                    "barcode": hammer["barcode"],
+                    "name": hammer["name_ru"],
+                    "stock_qty": 10,
+                    "min_stock_qty": 10,
+                    "order_qty": 15,
+                    "unit": "шт",
+                    "unit_cost_afn": 180,
+                }
+            ],
+        },
+        headers=headers,
+    )
+    assert xlsx.status_code == 200
+    assert xlsx.content[:2] == b"PK"
+
+    # 4. Create multi-item Photo-Report invoice (1x1 transparent PNG + existing hammer + inline new drill)
+    tiny_png_b64 = (
+        "data:image/png;base64,"
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    )
+    inv = client.post(
+        "/api/pos/transfers",
+        json={
+            "invoice_type": "photo_report",
+            "supplier_name": "Рынок Чоук",
+            "to_store_id": store_id,
+            "receipt_photo_data": tiny_png_b64,
+            "notes": "Куплено на месте у поставщика",
+            "items": [
+                {"product_id": hammer["id"], "qty": 12, "unit_cost_afn": 180},
+                {
+                    "is_new": True,
+                    "name": "Дрель ударная 750Вт",
+                    "qty": 3,
+                    "sale_price_afn": 2400,
+                    "unit_cost_afn": 1950,
+                    "min_stock_qty": 5,
+                    "unit": "unit",
+                },
+            ],
+        },
+        headers=headers,
+    )
+    assert inv.status_code == 200, inv.text
+    trf = inv.json()["transfer"]
+    assert trf["invoice_type"] == "photo_report"
+    assert trf["status"] == "received"
+    assert trf["receipt_photo_url"].startswith("/api/uploads/")
+    assert len(trf["items"]) == 2
+
+    # Photo URL is served cleanly
+    photo_resp = client.get(trf["receipt_photo_url"])
+    assert photo_resp.status_code == 200
+    assert photo_resp.content[:4] == b"\x89PNG"
+
+    # Hammer stock increased from 10 -> 22 (no longer low stock!), Drill created with qty 3 <= min 5 (IS low stock!)
+    reorder2 = client.get("/api/pos/reorder", params={"store_id": store_id}, headers=headers).json()
+    low_names = {p["name_ru"] for p in reorder2["low_stock_items"]}
+    assert "Молоток 500г" not in low_names
+    assert "Дрель ударная 750Вт" in low_names

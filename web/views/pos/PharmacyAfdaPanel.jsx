@@ -17,6 +17,7 @@ import {
 } from '../../components/SharedUI.jsx';
 import { Feedback, Mono, PanelFilters, PanelHeader, useIsPhone } from './panelKit.jsx';
 import { createPosT } from './posLocale.js';
+import { ReorderView } from './ReorderView.jsx';
 import { playScannerBeep } from './sound.js';
 
 const INN_CHIPS = ['Amoxicillin', 'Paracetamol', 'Azithromycin', 'Omeprazole'];
@@ -24,17 +25,25 @@ const INN_CHIPS = ['Amoxicillin', 'Paracetamol', 'Azithromycin', 'Omeprazole'];
 const PHARMACY_UI = {
   ru: {
     pageTitle: 'Аптека',
+    catalogTitle: 'Товары и заказы',
     checkBarcodeBtn: 'Проверить штрихкод',
+    orderBtn: 'Заказать',
     metricActive: 'Активные партии',
     metricSoon: 'Скоро истекают',
     metricExpired: 'Просрочено',
-    tabFefo: 'Партии на складе',
-    tabInn: 'Аналоги (МНН)',
+    metricReorder: 'К заказу',
+    metricAllItems: 'Всего товаров',
+    metricInStock: 'В наличии',
+    tabFefo: 'Партии',
+    tabReorder: 'Заказ',
+    tabInn: 'Замены',
+    tabAllItems: 'Остатки',
+    innExplain: 'Подбор замены по действующему веществу, если нужного препарата нет в наличии',
     filterAll: 'Все',
     filterValid: 'Годные',
     filterSoon: 'Скоро',
     filterExpired: 'Просрочка',
-    searchBatchPh: 'Поиск препарата, МНН или партии…',
+    searchBatchPh: 'Поиск препарата, вещества или партии…',
     colDrug: 'Препарат',
     colInn: 'Действующее вещество',
     colBatch: 'Партия',
@@ -50,7 +59,7 @@ const PHARMACY_UI = {
     stockLeftLabel: 'Остаток',
     outOfStock: 'Нет в наличии',
     blockedText: 'Заблокировано',
-    substitutesShortBtn: 'Аналоги',
+    substitutesShortBtn: 'Замены',
     expiredTag: 'Просрочена',
     daysLeft: 'дн.',
     afdaBlockedPrefix: 'Блокировка AFDA',
@@ -75,12 +84,20 @@ const PHARMACY_UI = {
   },
   fa: {
     pageTitle: 'دواخانه',
+    catalogTitle: 'کالاها و سفارش',
     checkBarcodeBtn: 'بررسی بارکد',
+    orderBtn: 'سفارش',
     metricActive: 'بچ‌های فعال',
     metricSoon: 'نزدیک انقضا',
     metricExpired: 'تاریخ‌گذشته',
-    tabFefo: 'بچ‌های موجودی',
-    tabInn: 'جایگزین‌ها (INN)',
+    metricReorder: 'برای سفارش',
+    metricAllItems: 'همه کالاها',
+    metricInStock: 'موجود',
+    tabFefo: 'بچ‌ها',
+    tabReorder: 'سفارش',
+    tabInn: 'جایگزین‌ها',
+    tabAllItems: 'موجودی',
+    innExplain: 'یافتن داروی جایگزین با همان ماده مؤثره در صورت نبودن موجودی',
     filterAll: 'همه',
     filterValid: 'معتبر',
     filterSoon: 'به‌زودی',
@@ -126,12 +143,20 @@ const PHARMACY_UI = {
   },
   ps: {
     pageTitle: 'درملتون',
+    catalogTitle: 'توکي او سپارښت',
     checkBarcodeBtn: 'بارکډ کتل',
+    orderBtn: 'سپارښت',
     metricActive: 'فعالې ډلې',
     metricSoon: 'ژر ختمېدونکي',
     metricExpired: 'وخت تېر',
-    tabFefo: 'په ګودام کې ډلې',
-    tabInn: 'بدیل درمل (INN)',
+    metricReorder: 'د سپارښت وړ',
+    metricAllItems: 'ټول توکي',
+    metricInStock: 'موجود',
+    tabFefo: 'ډلې',
+    tabReorder: 'سپارښت',
+    tabInn: 'بدیل درمل',
+    tabAllItems: 'شتون',
+    innExplain: 'د هماغه اغېزمنې مادې سره بدیل درمل موندل کله چې مطلوب درمل نه وي',
     filterAll: 'ټول',
     filterValid: 'باوري',
     filterSoon: 'ژر',
@@ -177,12 +202,20 @@ const PHARMACY_UI = {
   },
   en: {
     pageTitle: 'Pharmacy',
+    catalogTitle: 'Items & Reorder',
     checkBarcodeBtn: 'Verify Barcode',
+    orderBtn: 'Order List',
     metricActive: 'Active Batches',
     metricSoon: 'Expiring Soon',
     metricExpired: 'Expired',
-    tabFefo: 'Stock Batches',
-    tabInn: 'INN Substitutes',
+    metricReorder: 'To Order',
+    metricAllItems: 'All Items',
+    metricInStock: 'In Stock',
+    tabFefo: 'Batches',
+    tabReorder: 'Order',
+    tabInn: 'Substitutes',
+    tabAllItems: 'Stock',
+    innExplain: 'Find alternative medicines with the same active ingredient when out of stock',
     filterAll: 'All',
     filterValid: 'Valid',
     filterSoon: 'Soon',
@@ -276,14 +309,18 @@ export function PharmacyAfdaPanel({
   dir,
   t,
   activeStoreId,
+  activeStore,
   onReloadStoreData,
 }) {
   const resolvedDir = dir || (lang === 'fa' || lang === 'ps' ? 'rtl' : 'ltr');
   const pt = createPosT(lang);
   const ui = PHARMACY_UI[lang] || PHARMACY_UI.ru;
+  const isPharmacyStore = !activeStore?.store_type || activeStore.store_type === 'pharmacy';
 
-  const [fefoData, setFefoData] = useState({ batches: [], expired_batches: [] });
-  const [mainTab, setMainTab] = useState('fefo');
+  const [fefoData, setFefoData] = useState({ batches: [], expired_batches: [], low_stock_count: 0 });
+  const [storeProducts, setStoreProducts] = useState([]);
+  const [lowStockCount, setLowStockCount] = useState(0);
+  const [mainTab, setMainTab] = useState(() => (isPharmacyStore ? 'fefo' : 'reorder'));
   const [bucketFilter, setBucketFilter] = useState('all');
   const [batchSearch, setBatchSearch] = useState('');
   const [innQuery, setInnQuery] = useState('');
@@ -319,16 +356,20 @@ export function PharmacyAfdaPanel({
   const loadPharmacy = async (inn = innQuery) => {
     setLoading(true);
     try {
-      const [fefoRes, subRes] = await Promise.all([
+      const [fefoRes, subRes, reorderRes] = await Promise.all([
         apiFetch(`/api/pos/pharmacy/fefo?store_id=${activeStoreId}`),
         apiFetch(`/api/pos/pharmacy/substitutes?store_id=${activeStoreId}&inn=${encodeURIComponent(inn)}`),
+        apiFetch(`/api/pos/reorder?store_id=${activeStoreId}`),
       ]);
       const nextFefo = {
         batches: fefoRes?.batches || [],
         expired_batches: fefoRes?.expired_batches || [],
+        low_stock_count: Number(reorderRes?.low_stock_count ?? fefoRes?.low_stock_count ?? 0),
       };
       const nextSubs = subRes?.substitutes || [];
       setFefoData(nextFefo);
+      setLowStockCount(nextFefo.low_stock_count);
+      setStoreProducts(reorderRes?.all_products || []);
       setSubstitutes(nextSubs);
       return { fefo: nextFefo, substitutes: nextSubs };
     } catch (err) {
@@ -340,8 +381,9 @@ export function PharmacyAfdaPanel({
   };
 
   useEffect(() => {
+    setMainTab(isPharmacyStore ? 'fefo' : 'reorder');
     loadPharmacy('');
-  }, [activeStoreId]);
+  }, [activeStoreId, isPharmacyStore]);
 
   const handleInnSearch = async (nextInn) => {
     setInnQuery(nextInn);
@@ -556,22 +598,46 @@ export function PharmacyAfdaPanel({
   };
   const activeShare = allBatches.length ? fefoData.batches.length / allBatches.length : 0;
 
+  const nonPharmacyFiltered = useMemo(() => {
+    const q = normalizeDigits(batchSearch).trim().toLowerCase();
+    return storeProducts.filter((p) => {
+      if (!q) return true;
+      const hay = [p.name_ru, p.name_fa, p.name_ps, p.name_en, p.sku, p.barcode]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [storeProducts, batchSearch]);
+
+  const inStockCount = useMemo(
+    () => storeProducts.filter((p) => Number(p.stock_qty || 0) > Number(p.min_stock_qty ?? 5)).length,
+    [storeProducts]
+  );
+
   return (
     <div className="overview-page pos-panel">
       <PanelHeader
-        title={ui.pageTitle}
+        title={isPharmacyStore ? ui.pageTitle : ui.catalogTitle}
         hideTitleOnPhone
         onRefresh={() => loadPharmacy(innQuery)}
         refreshing={loading}
         refreshLabel={t('common.refresh')}
-        primary={{
-          label: ui.checkBarcodeBtn,
-          onClick: () => {
-            setBarcodeInput(validPreset.code);
-            setScanModalOpen(true);
-            setScanModalResult(null);
-          },
-        }}
+        primary={
+          isPharmacyStore
+            ? {
+                label: ui.checkBarcodeBtn,
+                onClick: () => {
+                  setBarcodeInput(validPreset.code);
+                  setScanModalOpen(true);
+                  setScanModalResult(null);
+                },
+              }
+            : {
+                label: `${ui.orderBtn} (${fmtCount(lowStockCount, lang)})`,
+                onClick: () => setMainTab('reorder'),
+              }
+        }
       />
 
       {blockedError && (
@@ -595,44 +661,155 @@ export function PharmacyAfdaPanel({
         closeLabel={t('common.close')}
       />
 
-      <StatStrip
-        label={ui.pageTitle}
-        items={[
-          {
-            key: 'active',
-            label: ui.metricActive,
-            value: fmtCount(fefoData.batches.length, lang),
-            tone: 'success',
-            progress: activeShare,
-          },
-          {
-            key: 'soon',
-            label: ui.metricSoon,
-            value: fmtCount(expiringSoonCount, lang),
-            tone: 'warning',
-            progress: fefoData.batches.length ? expiringSoonCount / fefoData.batches.length : 0,
-          },
-          {
-            key: 'expired',
-            label: ui.metricExpired,
-            value: fmtCount(fefoData.expired_batches.length, lang),
-            tone: 'danger',
-            progress: allBatches.length ? fefoData.expired_batches.length / allBatches.length : 0,
-          },
-        ]}
-      />
+      {isPharmacyStore ? (
+        <>
+          <StatStrip
+            label={ui.pageTitle}
+            items={[
+              {
+                key: 'active',
+                label: ui.metricActive,
+                value: fmtCount(fefoData.batches.length, lang),
+                tone: 'success',
+                progress: activeShare,
+                active: mainTab === 'fefo' && (bucketFilter === 'all' || bucketFilter === 'valid'),
+                onClick: () => {
+                  setMainTab('fefo');
+                  setBucketFilter('valid');
+                },
+              },
+              {
+                key: 'soon',
+                label: ui.metricSoon,
+                value: fmtCount(expiringSoonCount, lang),
+                tone: 'warning',
+                progress: fefoData.batches.length ? expiringSoonCount / fefoData.batches.length : 0,
+                active: mainTab === 'fefo' && bucketFilter === 'soon',
+                onClick: () => {
+                  setMainTab('fefo');
+                  setBucketFilter('soon');
+                },
+              },
+              {
+                key: 'expired',
+                label: ui.metricExpired,
+                value: fmtCount(fefoData.expired_batches.length, lang),
+                tone: 'danger',
+                progress: allBatches.length ? fefoData.expired_batches.length / allBatches.length : 0,
+                active: mainTab === 'fefo' && bucketFilter === 'expired',
+                onClick: () => {
+                  setMainTab('fefo');
+                  setBucketFilter('expired');
+                },
+              },
+              {
+                key: 'reorder',
+                label: ui.metricReorder,
+                value: fmtCount(lowStockCount, lang),
+                tone: lowStockCount > 0 ? 'accent' : 'default',
+                progress: storeProducts.length ? lowStockCount / storeProducts.length : 0,
+                active: mainTab === 'reorder',
+                onClick: () => setMainTab('reorder'),
+              },
+            ]}
+          />
 
-      <Segmented
-        ariaLabel={ui.pageTitle}
-        value={mainTab}
-        onChange={setMainTab}
-        options={[
-          { value: 'fefo', label: ui.tabFefo },
-          { value: 'inn', label: ui.tabInn },
-        ]}
-      />
+          <Segmented
+            ariaLabel={ui.pageTitle}
+            value={mainTab}
+            onChange={setMainTab}
+            options={[
+              { value: 'fefo', label: ui.tabFefo, testId: 'pharmacy-tab-fefo' },
+              { value: 'reorder', label: `${ui.tabReorder} (${fmtCount(lowStockCount, lang)})`, testId: 'pharmacy-tab-reorder' },
+              { value: 'inn', label: ui.tabInn, testId: 'pharmacy-tab-substitutes' },
+            ]}
+          />
+        </>
+      ) : (
+        <>
+          <StatStrip
+            label={ui.catalogTitle}
+            items={[
+              {
+                key: 'reorder',
+                label: ui.metricReorder,
+                value: fmtCount(lowStockCount, lang),
+                tone: lowStockCount > 0 ? 'accent' : 'default',
+                progress: storeProducts.length ? lowStockCount / storeProducts.length : 0,
+                active: mainTab === 'reorder',
+                onClick: () => setMainTab('reorder'),
+              },
+              {
+                key: 'all',
+                label: ui.metricAllItems,
+                value: fmtCount(storeProducts.length, lang),
+                tone: 'default',
+                progress: 1,
+                active: mainTab === 'catalog',
+                onClick: () => setMainTab('catalog'),
+              },
+              {
+                key: 'instock',
+                label: ui.metricInStock,
+                value: fmtCount(inStockCount, lang),
+                tone: 'success',
+                progress: storeProducts.length ? inStockCount / storeProducts.length : 0,
+                active: false,
+                onClick: () => setMainTab('catalog'),
+              },
+            ]}
+          />
 
-      {mainTab === 'fefo' ? (
+          <Segmented
+            ariaLabel={ui.catalogTitle}
+            value={mainTab === 'catalog' ? 'catalog' : 'reorder'}
+            onChange={setMainTab}
+            options={[
+              { value: 'reorder', label: `${ui.tabReorder} (${fmtCount(lowStockCount, lang)})`, testId: 'catalog-tab-reorder' },
+              { value: 'catalog', label: ui.tabAllItems, testId: 'catalog-tab-stock' },
+            ]}
+          />
+        </>
+      )}
+
+      {mainTab === 'reorder' ? (
+        <ReorderView
+          lang={lang}
+          dir={resolvedDir}
+          t={t}
+          activeStoreId={activeStoreId}
+          onCountChange={setLowStockCount}
+          onReloadStoreData={onReloadStoreData}
+        />
+      ) : !isPharmacyStore ? (
+        <>
+          <input
+            type="search"
+            value={batchSearch}
+            onChange={(e) => setBatchSearch(e.target.value)}
+            placeholder={t('common.search', 'Поиск товара…')}
+            style={{ width: '100%', minHeight: 44, paddingInline: 12, borderRadius: 8, border: '1px solid var(--line)', fontSize: 16 }}
+          />
+          <DataCardList label={ui.tabAllItems}>
+            {nonPharmacyFiltered.map((p) => (
+              <DataCard
+                key={p.id}
+                title={pickLocalized(p, 'name', lang)}
+                subtitle={p.sku || p.barcode}
+                status={{
+                  label: p.is_low_stock ? ui.metricReorder : ui.metricInStock,
+                  tone: p.is_low_stock ? 'danger' : 'success',
+                }}
+                amount={<bdi dir={resolvedDir}>{formatAfn(p.price_afn, lang)}</bdi>}
+                facts={[
+                  { label: ui.colStock, value: `${formatQty(p.stock_qty, lang)} ${t(`pos.unit.${p.unit}`, p.unit)}` },
+                  { label: ui.metricReorder, value: `≤ ${formatQty(p.min_stock_qty, lang)}` },
+                ]}
+              />
+            ))}
+          </DataCardList>
+        </>
+      ) : mainTab === 'fefo' ? (
         <>
           <PanelFilters
             search={batchSearch}
@@ -757,6 +934,7 @@ export function PharmacyAfdaPanel({
         </>
       ) : (
         <>
+          <div style={{ fontSize: 13, color: 'var(--muted)' }}>{ui.innExplain}</div>
           <PanelFilters
             search={innQuery}
             onSearch={setInnQuery}

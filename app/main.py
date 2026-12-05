@@ -1,9 +1,12 @@
 """FastAPI application for Ashna POS (XB-8505), Ashna Express & Ashna Cloud."""
 
+import base64
 from contextlib import asynccontextmanager, closing
 from datetime import timedelta
 import json
+import math
 import os
+import re
 import secrets
 import sqlite3
 import time
@@ -17,14 +20,17 @@ from pydantic import BaseModel, Field
 
 from . import services as svc
 from .db import (
+    GENESIS_HASH,
     PKR_1000_RATE_AFN,
     ROOT,
     USD_RATE_AFN,
     connect,
     ensure_initialized,
+    get_uploads_dir,
     normalize_digits,
     now_kabul,
     now_utc,
+    password_hash,
     password_matches,
     record,
     records,
@@ -33,7 +39,7 @@ from .db import (
     token_digest,
     transaction,
 )
-from .xlsx_export import build_tax_report_xlsx
+from .xlsx_export import build_reorder_xlsx, build_tax_report_xlsx
 
 COOKIE_NAME = "ashna_session"
 COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "").strip().lower() in ("1", "true", "yes")
@@ -184,6 +190,51 @@ class LoginBody(BaseModel):
     quick_switch: bool = False
 
 
+class RegisterBody(BaseModel):
+    name: str
+    email: str
+    password: str = "Ashna!2026"
+    phone: str = "+93700000000"
+    store_name: str
+    store_type: str = "retail"
+    nahia: str = "Shahr-e-Naw"
+    address: str = ""
+
+
+class ProductCreateBody(BaseModel):
+    store_id: int = 1
+    name_ru: str
+    name_en: str = ""
+    name_fa: str = ""
+    name_ps: str = ""
+    barcode: str = ""
+    category: str = "general"
+    price_afn: float
+    wholesale_usd: float = 0.0
+    unit: str = "unit"
+    stock_qty: float = 0.0
+    min_stock_qty: float = 5.0
+    inn_generic: str = ""
+    batch_no: str = ""
+    expiry_date: str = ""
+
+
+class ProductPatchBody(BaseModel):
+    name_ru: str | None = None
+    category: str | None = None
+    price_afn: float | None = None
+    wholesale_usd: float | None = None
+    unit: str | None = None
+    stock_qty: float | None = None
+    min_stock_qty: float | None = None
+
+
+class ReorderExportBody(BaseModel):
+    store_id: int = 1
+    items: list[dict[str, Any]] = Field(default_factory=list)
+    lang: str = "ru"
+
+
 class ScanBody(BaseModel):
     store_id: int = 1
     code: str
@@ -194,6 +245,7 @@ class QuickSkuBody(BaseModel):
     barcode: str
     price_afn: float
     stock_qty: float = 20.0
+    min_stock_qty: float = 5.0
     name_ru: str = ""
     name_fa: str = ""
     name_ps: str = ""
@@ -280,9 +332,14 @@ class NasiyaRepayBody(BaseModel):
 
 
 class TransferCreateBody(BaseModel):
+    invoice_type: str = "transfer"  # 'transfer' | 'purchase' | 'photo_report'
     from_location: str = "Оптовый склад Мандави"
+    supplier_name: str = ""
     to_store_id: int = 1
-    items: list[dict[str, Any]]
+    items: list[dict[str, Any]] = Field(default_factory=list)
+    total_afn: float = 0.0
+    notes: str = ""
+    receipt_photo_data: str = ""
 
 
 class TransferConfirmBody(BaseModel):
@@ -361,6 +418,134 @@ def login(body: LoginBody, response: Response, db: DB):
     user_pub = {k: v for k, v in u.items() if k != "password_hash"}
     user_pub["authenticated"] = True
     return {"token": token, "user": user_pub}
+
+
+@app.post("/api/auth/register")
+def register_enterprise(body: RegisterBody, response: Response, db: DB):
+    allowed_types = {
+        "pharmacy", "supermarket", "minimarket", "darkstore",
+        "retail", "hardware", "bakery_cafe", "wholesale",
+    }
+    store_type = (body.store_type or "retail").strip().lower()
+    if store_type not in allowed_types:
+        raise HTTPException(400, "Неизвестный тип предприятия")
+
+    name = body.name.strip()
+    email = body.email.strip().lower()
+    store_name = body.store_name.strip()
+    if not name or not email or not store_name:
+        raise HTTPException(400, "Заполните имя, email и название предприятия")
+    if len(body.password or "") < 4:
+        raise HTTPException(400, "Пароль должен содержать минимум 4 символа")
+
+    exists = record(db, "SELECT id FROM users WHERE email=?", (email,))
+    if exists:
+        raise HTTPException(409, "Пользователь с таким email уже зарегистрирован")
+
+    role_for_type = "pharmacist" if store_type == "pharmacy" else "owner"
+    title_map = {
+        "pharmacy": ("Владелец аптеки", "مالک دواخانه", "د درملتون څښتن", "Pharmacy Owner"),
+        "supermarket": ("Владелец супермаркета", "مالک سوپرمارکت", "د سوپرمارکیټ څښتن", "Supermarket Owner"),
+        "minimarket": ("Владелец магазина", "مالک دوکان", "د هټۍ څښتن", "Store Owner"),
+        "retail": ("Владелец розничной точки", "مالک فروشگاه", "د پلورنځي څښتن", "Retail Owner"),
+        "hardware": ("Владелец хозтоваров", "مالک فروشگاه ابزار", "د وسایلو پلورنځی", "Hardware Store Owner"),
+        "bakery_cafe": ("Владелец пекарни / кафе", "مالک نانوایی / کافه", "د نانوايي څښتن", "Bakery / Cafe Owner"),
+        "wholesale": ("Владелец оптового склада", "مالک گدام عمده", "د عمده ګودام څښتن", "Wholesale Owner"),
+        "darkstore": ("Владелец точки доставки", "مالک فروشگاه اکسپرس", "د چټک پلورنځي څښتن", "Express Store Owner"),
+    }
+    t_ru, t_fa, t_ps, t_en = title_map.get(store_type, title_map["retail"])
+    code_prefix = store_type[:2].upper()
+    store_code = f"KBL-{code_prefix}-{int(time.time()) % 100000}"
+
+    starter_by_type = {
+        "pharmacy": [
+            ("PHM-101", "8901234567801", "Амоксициллин 500 мг (3 блистера)", "آموکسی‌سیلین ۵۰۰", "آموکسی‌سیلین ۵۰۰", "Amoxicillin 500mg", "pharmacy", 120.0, 1.0, "pack", 3, "Amoxicillin", 8.0, 15.0),
+            ("PHM-102", "8901234567825", "Парацетамол 500 мг (2 блистера)", "پاراستامول ۵۰۰", "پاراسیټامول ۵۰۰", "Paracetamol 500mg", "pharmacy", 65.0, 0.5, "pack", 2, "Paracetamol", 22.0, 10.0),
+            ("PHM-103", "8901234567849", "Азитромицин 500 мг (1 блистер)", "ازیترومایسین ۵۰۰", "ازیترومایسین ۵۰۰", "Azithromycin 500mg", "pharmacy", 160.0, 1.4, "pack", 1, "Azithromycin", 6.0, 12.0),
+        ],
+        "hardware": [
+            ("HRD-101", "4609000100011", "LED лампа 12W E27", "لامپ ال‌ای‌دی ۱۲ وات", "۱۲ واټه LED ګروپ", "LED Bulb 12W E27", "hardware", 95.0, 0.9, "unit", 1, "", 18.0, 10.0),
+            ("HRD-102", "4609000100028", "Изолента ПВХ 20м", "تیپ برق ۲۰ متر", "د برېښنا ټیپ ۲۰م", "Electrical Tape 20m", "hardware", 45.0, 0.4, "unit", 1, "", 5.0, 12.0),
+            ("HRD-103", "4609000100035", "Набор отверток 6 шт.", "ست پیچ‌کش ۶ عددی", "د پیچکشو سیټ ۶ عدده", "Screwdriver Set 6pc", "hardware", 340.0, 3.2, "pack", 1, "", 9.0, 6.0),
+        ],
+        "bakery_cafe": [
+            ("BAK-101", "4609000200010", "Наан тандырный горячий", "نان تنوری داغ", "ګرمه تندوري ډوډۍ", "Hot Tandoor Naan", "bakery", 30.0, 0.25, "unit", 1, "", 40.0, 15.0),
+            ("BAK-102", "4609000200027", "Чай зелёный с кардамоном", "چای سبز هل‌دار", "شین چای له هیل سره", "Cardamom Green Tea", "beverages", 80.0, 0.7, "unit", 1, "", 12.0, 15.0),
+        ],
+    }
+    default_starters = [
+        ("GEN-101", "4609000300019", "Чай чёрный 25 пакетиков", "چای سیاه ۲۵ عددی", "تور چای ۲۵ پاکټه", "Black Tea 25 bags", "grocery", 90.0, 0.85, "pack", 1, "", 14.0, 10.0),
+        ("GEN-102", "4609000300026", "Вода питьевая 1.5 л", "آب آشامیدنی ۱.۵ لیتر", "د څښلو اوبه ۱.۵ ل", "Drinking Water 1.5L", "beverages", 25.0, 0.2, "unit", 1, "", 8.0, 20.0),
+        ("GEN-103", "4609000300033", "Стиральный порошок 1 кг", "پودر لباسشویی ۱ کیلو", "د کالو مینځلو پوډر ۱ کیلو", "Laundry Detergent 1kg", "household", 145.0, 1.4, "pack", 1, "", 5.0, 10.0),
+    ]
+    starters = starter_by_type.get(store_type, default_starters)
+
+    with transaction(db):
+        cur_s = db.execute(
+            """INSERT INTO stores(
+                code, name, name_fa, name_ps, name_en, store_type, nahia, address,
+                tin, annual_turnover_afn, brt_tier, eta_minutes, wallet_balance_afn,
+                free_receipts_remaining, express_enabled, usd_rate_afn, pkr_1000_rate_afn,
+                last_receipt_hash, receipt_seq, online_status
+            ) VALUES(?,?,?,?,?,?,?,?, '', 0, 'exempt_2m', 20, 100.0, 500, 1, ?, ?, ?, 0, 'online')""",
+            (
+                store_code, store_name, store_name, store_name, store_name,
+                store_type, body.nahia or "Shahr-e-Naw",
+                body.address.strip() or (body.nahia or "Kabul"),
+                USD_RATE_AFN, PKR_1000_RATE_AFN, GENESIS_HASH,
+            ),
+        )
+        store_id = cur_s.lastrowid
+
+        for idx, st in enumerate(starters, 1):
+            sku, bc, n_ru, n_fa, n_ps, n_en, cat, price, wh_usd, unit, blist, inn, qty, min_qty = st
+            cur_p = db.execute(
+                """INSERT INTO products(
+                    store_id, sku, barcode, name_ru, name_fa, name_ps, name_en, category,
+                    price_afn, wholesale_usd, unit, blisters_per_pack, inn_generic,
+                    halal_certified, image_url, stock_qty, min_stock_qty, is_featured, active
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,1,'/media/tea.jpg',?,?,1,1)""",
+                (
+                    store_id, f"S{store_id}-{sku}", f"{bc}{store_id % 10}",
+                    n_ru, n_fa, n_ps, n_en, cat, price, wh_usd, unit, blist, inn, qty, min_qty,
+                ),
+            )
+            if store_type == "pharmacy":
+                exp_str = (now_kabul().date() + timedelta(days=20 if idx == 1 else 240)).strftime("%Y-%m-%d")
+                db.execute(
+                    """INSERT INTO medicine_batches(
+                        store_id, product_id, gtin, batch_no, expiry_date, gs1_code, qty_packs, is_expired_flag
+                    ) VALUES(?,?,?,?,?,?,?,0)""",
+                    (
+                        store_id, cur_p.lastrowid, f"0{bc}", f"B{store_id}{idx:02d}",
+                        exp_str, f"010{bc}1727060110B{store_id}{idx:02d}", qty,
+                    ),
+                )
+
+        pw_h = password_hash(body.password)
+        cur_u = db.execute(
+            """INSERT INTO users(
+                email, name, role, password_hash, store_id, agent_deposit_limit_afn,
+                agent_balance_used_afn, phone, title_ru, title_fa, title_ps, title_en, active
+            ) VALUES(?,?,?,?,?,0,0,?,?,?,?,?,1)""",
+            (email, name, role_for_type, pw_h, store_id, body.phone or "+93700000000", t_ru, t_fa, t_ps, t_en),
+        )
+        user_id = cur_u.lastrowid
+        token = secrets.token_urlsafe(32)
+        db.execute(
+            "INSERT INTO sessions(token_hash, user_id, expires_at) VALUES(?,?,?)",
+            (token_digest(token), user_id, int(time.time()) + SESSION_TTL),
+        )
+        u = record(db, "SELECT * FROM users WHERE id=?", (user_id,))
+        store = record(db, "SELECT * FROM stores WHERE id=?", (store_id,))
+
+    response.set_cookie(
+        COOKIE_NAME, token, max_age=SESSION_TTL, httponly=True,
+        secure=COOKIE_SECURE, samesite="lax", path="/",
+    )
+    user_pub = {k: v for k, v in u.items() if k != "password_hash"}
+    user_pub["authenticated"] = True
+    return {"token": token, "user": user_pub, "store": store}
 
 
 @app.post("/api/auth/logout")
@@ -593,6 +778,188 @@ def pos_products(db: DB, user: OptionalUser, store_id: int = 1):
     return {"products": [svc.sanitize_product(r, role) for r in rows]}
 
 
+@app.post("/api/pos/products")
+def pos_product_create(body: ProductCreateBody, db: DB, user: OptionalUser):
+    _forbid_roles(user, "customer", "courier")
+    role = user.get("role", "guest")
+    store = record(db, "SELECT * FROM stores WHERE id=?", (body.store_id,))
+    if not store:
+        raise HTTPException(404, "Торговая точка не найдена")
+    name_ru = body.name_ru.strip()
+    if not name_ru:
+        raise HTTPException(400, "Название товара обязательно")
+    if body.price_afn <= 0:
+        raise HTTPException(400, "Цена продажи должна быть больше 0")
+
+    barcode = normalize_digits((body.barcode or "").strip())
+    if not barcode:
+        barcode = f"20{body.store_id:02d}{int(time.time() * 10) % 1000000000:09d}"
+    sku = f"S{body.store_id}-P-{barcode[-6:]}"
+    valid_cats = {
+        "general", "bakery", "hot_food", "grocery", "fruits", "dairy_meat",
+        "pharmacy", "beverages", "household", "hardware", "electronics",
+    }
+    category = body.category if body.category in valid_cats else (
+        "pharmacy" if store["store_type"] == "pharmacy" else "general"
+    )
+    unit = body.unit if body.unit in ("unit", "kg", "seer", "pack") else "unit"
+    stock_qty = max(0.0, float(body.stock_qty or 0.0))
+    min_stock_qty = max(0.0, float(body.min_stock_qty if body.min_stock_qty is not None else 5.0))
+    wholesale_usd = float(body.wholesale_usd or round(body.price_afn / USD_RATE_AFN * 0.78, 2))
+    name_en = (body.name_en or name_ru).strip()
+    name_fa = (body.name_fa or name_ru).strip()
+    name_ps = (body.name_ps or name_fa).strip()
+
+    with transaction(db):
+        cur = db.execute(
+            """INSERT INTO products(
+                store_id, sku, barcode, name_ru, name_fa, name_ps, name_en, category,
+                price_afn, wholesale_usd, unit, blisters_per_pack, inn_generic,
+                halal_certified, image_url, stock_qty, min_stock_qty, is_featured, active
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,1,?,1,'/media/tea.jpg',?,?,0,1)""",
+            (
+                body.store_id, sku, barcode, name_ru, name_fa, name_ps, name_en, category,
+                float(body.price_afn), wholesale_usd, unit, (body.inn_generic or "").strip(),
+                stock_qty, min_stock_qty,
+            ),
+        )
+        pid = cur.lastrowid
+        if (category == "pharmacy" or store["store_type"] == "pharmacy") and stock_qty > 0:
+            exp_date = (body.expiry_date or "").strip() or (now_kabul().date() + timedelta(days=365)).strftime("%Y-%m-%d")
+            batch_no = (body.batch_no or "").strip() or f"B{pid:03d}"
+            db.execute(
+                """INSERT INTO medicine_batches(
+                    store_id, product_id, gtin, batch_no, expiry_date, gs1_code, qty_packs, is_expired_flag
+                ) VALUES(?,?,?,?,?,?,?,0)""",
+                (body.store_id, pid, f"0{barcode}", batch_no, exp_date, f"010{barcode}10{batch_no}", stock_qty),
+            )
+        created = record(db, "SELECT * FROM products WHERE id=?", (pid,))
+    return {"product": svc.sanitize_product(created, role)}
+
+
+@app.patch("/api/pos/products/{product_id}")
+def pos_product_patch(product_id: int, body: ProductPatchBody, db: DB, user: OptionalUser):
+    _forbid_roles(user, "customer", "courier")
+    role = user.get("role", "guest")
+    prod = record(db, "SELECT * FROM products WHERE id=?", (product_id,))
+    if not prod:
+        raise HTTPException(404, "Товар не найден")
+    updates = []
+    params = []
+    if body.name_ru is not None and body.name_ru.strip():
+        updates.extend(["name_ru=?", "name_en=CASE WHEN name_en='' THEN ? ELSE name_en END"])
+        params.extend([body.name_ru.strip(), body.name_ru.strip()])
+    if body.category is not None:
+        updates.append("category=?")
+        params.append(body.category)
+    if body.price_afn is not None and body.price_afn > 0:
+        updates.append("price_afn=?")
+        params.append(float(body.price_afn))
+    if body.wholesale_usd is not None and body.wholesale_usd >= 0:
+        updates.append("wholesale_usd=?")
+        params.append(float(body.wholesale_usd))
+    if body.unit is not None and body.unit in ("unit", "kg", "seer", "pack"):
+        updates.append("unit=?")
+        params.append(body.unit)
+    if body.stock_qty is not None and body.stock_qty >= 0:
+        updates.append("stock_qty=?")
+        params.append(float(body.stock_qty))
+    if body.min_stock_qty is not None and body.min_stock_qty >= 0:
+        updates.append("min_stock_qty=?")
+        params.append(float(body.min_stock_qty))
+    if updates:
+        params.append(product_id)
+        with transaction(db):
+            db.execute(f"UPDATE products SET {', '.join(updates)} WHERE id=?", tuple(params))
+    updated = record(db, "SELECT * FROM products WHERE id=?", (product_id,))
+    return {"product": svc.sanitize_product(updated, role)}
+
+
+def _compute_low_stock(db: sqlite3.Connection, store_id: int, role: str = "operator") -> tuple[list[dict], list[dict]]:
+    rows = records(
+        db,
+        "SELECT * FROM products WHERE store_id=? AND active=1 ORDER BY (stock_qty - min_stock_qty) ASC, id ASC",
+        (store_id,),
+    )
+    all_prods = []
+    low_items = []
+    for r in rows:
+        san = svc.sanitize_product(r, role)
+        stock = float(r["stock_qty"] or 0)
+        min_q = float(r["min_stock_qty"] or 0)
+        is_low = stock <= min_q
+        suggested = max(1, int(math.ceil(max(min_q * 2.0 - stock, min_q, 1.0)))) if is_low else max(1, int(math.ceil(min_q or 5.0)))
+        unit_cost_afn = round_afn(float(r["wholesale_usd"] or 0) * USD_RATE_AFN) or round_afn(float(r["price_afn"] or 0) * 0.78)
+        enriched = {
+            **san,
+            "is_low_stock": is_low,
+            "deficit_qty": round_qty(max(0.0, min_q - stock)),
+            "suggested_order_qty": suggested,
+            "unit_cost_afn": unit_cost_afn,
+        }
+        all_prods.append(enriched)
+        if is_low:
+            low_items.append(enriched)
+    return low_items, all_prods
+
+
+@app.get("/api/pos/reorder")
+def pos_reorder_list(db: DB, user: OptionalUser, store_id: int = 1):
+    role = user.get("role", "guest")
+    store = record(db, "SELECT * FROM stores WHERE id=?", (store_id,))
+    if not store:
+        raise HTTPException(404, "Торговая точка не найдена")
+    low_items, all_prods = _compute_low_stock(db, store_id, role)
+    return {
+        "store": store,
+        "low_stock_count": len(low_items),
+        "low_stock_items": low_items,
+        "all_products": all_prods,
+    }
+
+
+@app.post("/api/pos/reorder/export.xlsx")
+def pos_reorder_export_xlsx(body: ReorderExportBody, db: DB, user: OptionalUser):
+    _forbid_roles(user, "customer", "courier")
+    store = record(db, "SELECT * FROM stores WHERE id=?", (body.store_id,))
+    if not store:
+        raise HTTPException(404, "Торговая точка не найдена")
+    items = body.items
+    if not items:
+        low_items, _ = _compute_low_stock(db, body.store_id, user.get("role", "operator"))
+        items = [
+            {
+                "sku": p["sku"],
+                "barcode": p["barcode"],
+                "name": p.get(f"name_{body.lang}") or p["name_ru"],
+                "stock_qty": p["stock_qty"],
+                "min_stock_qty": p["min_stock_qty"],
+                "order_qty": p["suggested_order_qty"],
+                "unit": p["unit"],
+                "unit_cost_afn": p["unit_cost_afn"],
+            }
+            for p in low_items
+        ]
+    stream = build_reorder_xlsx(store, items, lang=body.lang)
+    filename = f"tezmarket_order_store{body.store_id}_{now_kabul().strftime('%Y%m%d')}.xlsx"
+    return StreamingResponse(
+        stream,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.get("/api/uploads/{filename}")
+def get_uploaded_file(filename: str):
+    safe = os.path.basename(filename)
+    if not re.fullmatch(r"[A-Za-z0-9._-]{4,120}", safe):
+        raise HTTPException(400, "Invalid filename")
+    path = (get_uploads_dir() / safe).resolve()
+    if not path.is_file() or not str(path).startswith(str(get_uploads_dir().resolve())):
+        raise HTTPException(404, "File not found")
+    return FileResponse(path)
+
+
 @app.get("/api/pos/receipts")
 def pos_receipts(db: DB, store_id: int = 1, limit: int = 30):
     rows = records(
@@ -757,10 +1124,13 @@ def pos_pharmacy_fefo(db: DB, store_id: int = 3):
         else:
             active_fefo.append(item)
 
+    low_items, _ = _compute_low_stock(db, store_id, "operator")
     return {
         "store_id": store_id,
         "batches": active_fefo,
         "expired_batches": expired_batches,
+        "low_stock_count": len(low_items),
+        "low_stock_items": low_items,
     }
 
 
@@ -855,19 +1225,120 @@ def pos_transfers_list(db: DB, store_id: int | None = None):
     return {"transfers": [{**r, "items": json.loads(r["items_json"])} for r in rows]}
 
 
+def _save_receipt_photo(data_url: str) -> str:
+    raw = (data_url or "").strip()
+    if not raw:
+        return ""
+    m = re.match(r"^data:image/(png|jpeg|jpg|webp);base64,(.+)$", raw, re.S)
+    if not m:
+        raise HTTPException(400, "Некорректный формат фото чека (ожидается PNG/JPEG/WEBP)")
+    ext = "jpg" if m.group(1) in ("jpeg", "jpg") else m.group(1)
+    try:
+        blob = base64.b64decode(m.group(2), validate=True)
+    except Exception as exc:
+        raise HTTPException(400, "Не удалось декодировать фото чека") from exc
+    if len(blob) > 6 * 1024 * 1024:
+        raise HTTPException(413, "Фото чека превышает 6 МБ")
+    fname = f"receipt_{int(time.time())}_{secrets.token_hex(4)}.{ext}"
+    (get_uploads_dir() / fname).write_bytes(blob)
+    return f"/api/uploads/{fname}"
+
+
 @app.post("/api/pos/transfers")
 def pos_transfers_create(body: TransferCreateBody, db: DB, user: OptionalUser):
     _forbid_roles(user, "customer", "courier")
+    inv_type = (body.invoice_type or "transfer").strip().lower()
+    if inv_type not in ("transfer", "purchase", "photo_report"):
+        raise HTTPException(400, "Некорректный тип накладной")
+    if inv_type == "photo_report" and not body.receipt_photo_data and not body.items:
+        raise HTTPException(400, "Прикрепите фото чека или добавьте товары")
+    if inv_type in ("transfer", "purchase") and not body.items:
+        raise HTTPException(400, "Добавьте хотя бы один товар в накладную")
+
+    store = record(db, "SELECT * FROM stores WHERE id=?", (body.to_store_id,))
+    if not store:
+        raise HTTPException(404, "Торговая точка не найдена")
+
+    photo_url = _save_receipt_photo(body.receipt_photo_data) if body.receipt_photo_data else ""
     now_iso = now_utc()
-    trf_no = f"TRF-MDW-{int(time.time())}"
+    prefix = {"transfer": "TRF-MDW", "purchase": "INC-SUP", "photo_report": "PHT-LOC"}[inv_type]
+    trf_no = f"{prefix}-{int(time.time()) % 1000000}"
+
+    processed_items = []
+    computed_total = 0.0
+    auto_receive = inv_type in ("purchase", "photo_report")
+
     with transaction(db):
+        for raw_item in body.items:
+            qty = float(raw_item.get("qty") or 0)
+            if qty <= 0:
+                continue
+            unit_cost = float(raw_item.get("unit_cost_afn") or raw_item.get("price_afn") or 0)
+            pid = raw_item.get("product_id")
+            prod = None
+            if pid:
+                prod = record(db, "SELECT * FROM products WHERE id=? AND store_id=?", (int(pid), body.to_store_id))
+            if not prod and raw_item.get("barcode"):
+                bc = normalize_digits(str(raw_item.get("barcode")))
+                prod = record(db, "SELECT * FROM products WHERE barcode=? AND store_id=?", (bc, body.to_store_id))
+
+            if not prod and raw_item.get("is_new"):
+                new_name = str(raw_item.get("name") or raw_item.get("name_ru") or "").strip()
+                if not new_name:
+                    continue
+                sale_price = float(raw_item.get("sale_price_afn") or raw_item.get("price_afn") or max(unit_cost * 1.25, 10.0))
+                min_q = max(0.0, float(raw_item.get("min_stock_qty") if raw_item.get("min_stock_qty") is not None else 5.0))
+                bc = normalize_digits(str(raw_item.get("barcode") or "").strip()) or f"20{body.to_store_id:02d}{int(time.time() * 100) % 1000000000:09d}"
+                cat = raw_item.get("category") or ("pharmacy" if store["store_type"] == "pharmacy" else "general")
+                unit = raw_item.get("unit") if raw_item.get("unit") in ("unit", "kg", "seer", "pack") else "unit"
+                wh_usd = round((unit_cost / USD_RATE_AFN) if unit_cost > 0 else (sale_price / USD_RATE_AFN * 0.78), 2)
+                cur_p = db.execute(
+                    """INSERT INTO products(
+                        store_id, sku, barcode, name_ru, name_fa, name_ps, name_en, category,
+                        price_afn, wholesale_usd, unit, blisters_per_pack, inn_generic,
+                        halal_certified, image_url, stock_qty, min_stock_qty, is_featured, active
+                    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,1,'',1,'/media/tea.jpg',?,?,0,1)""",
+                    (
+                        body.to_store_id, f"S{body.to_store_id}-N-{bc[-6:]}", bc,
+                        new_name, new_name, new_name, new_name, cat,
+                        sale_price, wh_usd, unit, qty if auto_receive else 0.0, min_q,
+                    ),
+                )
+                prod = record(db, "SELECT * FROM products WHERE id=?", (cur_p.lastrowid,))
+            elif prod and auto_receive:
+                db.execute("UPDATE products SET stock_qty=stock_qty+? WHERE id=?", (qty, prod["id"]))
+
+            item_name = str(raw_item.get("name") or (prod["name_ru"] if prod else "Товар"))
+            line_cost = round_afn(qty * unit_cost)
+            computed_total += line_cost
+            processed_items.append({
+                "product_id": prod["id"] if prod else raw_item.get("product_id"),
+                "barcode": prod["barcode"] if prod else str(raw_item.get("barcode") or ""),
+                "name": item_name,
+                "unit": (prod["unit"] if prod else raw_item.get("unit")) or "unit",
+                "qty": qty,
+                "unit_cost_afn": unit_cost,
+                "line_total_afn": line_cost,
+            })
+
+        total_afn = round_afn(body.total_afn) if body.total_afn and body.total_afn > 0 else round_afn(computed_total)
+        status = "received" if auto_receive else "in_transit"
+        received_at = now_iso if auto_receive else None
+        origin = (body.supplier_name or body.from_location or "Поставщик").strip()
+
         cur = db.execute(
-            """INSERT INTO stock_transfers(transfer_no, from_location, to_store_id, status, items_json, created_at)
-               VALUES(?,?,?,'in_transit',?,?)""",
-            (trf_no, body.from_location, body.to_store_id, json.dumps(body.items, ensure_ascii=False), now_iso),
+            """INSERT INTO stock_transfers(
+                transfer_no, invoice_type, from_location, supplier_name, to_store_id,
+                status, items_json, total_afn, receipt_photo_url, notes, created_at, received_at
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                trf_no, inv_type, origin, (body.supplier_name or "").strip(), body.to_store_id,
+                status, json.dumps(processed_items, ensure_ascii=False), total_afn, photo_url,
+                (body.notes or "").strip(), now_iso, received_at,
+            ),
         )
         trf = record(db, "SELECT * FROM stock_transfers WHERE id=?", (cur.lastrowid,))
-    trf["items"] = body.items
+    trf["items"] = processed_items
     return {"transfer": trf}
 
 
