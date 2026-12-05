@@ -740,6 +740,7 @@ export function TransfersPanel({
       <Feedback feedback={feedback} onClose={() => setFeedback(null)} closeLabel={t('common.close')} />
 
       <StatStrip
+        className="stat-strip--grid2"
         label={ui.pageTitle}
         items={[
           {

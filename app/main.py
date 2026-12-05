@@ -1646,9 +1646,11 @@ def spa_fallback(full_path: str):
         candidate = (DIST_DIR / full_path).resolve()
         if full_path and candidate.is_file() and str(candidate).startswith(str(DIST_DIR.resolve())):
             if candidate.suffix == ".webmanifest":
-                return FileResponse(candidate, media_type="application/manifest+json")
+                return FileResponse(candidate, media_type="application/manifest+json", headers={"Cache-Control": "no-cache"})
+            if candidate.name == "sw.js":
+                return FileResponse(candidate, headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
             return FileResponse(candidate)
         index = DIST_DIR / "index.html"
         if index.exists():
-            return FileResponse(index)
+            return FileResponse(index, headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
     return JSONResponse({"service": "ashna-pos-express", "status": "api_ready"})

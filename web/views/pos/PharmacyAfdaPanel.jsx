@@ -664,6 +664,7 @@ export function PharmacyAfdaPanel({
       {isPharmacyStore ? (
         <>
           <StatStrip
+            className="stat-strip--grid2"
             label={ui.pageTitle}
             items={[
               {
@@ -728,6 +729,7 @@ export function PharmacyAfdaPanel({
       ) : (
         <>
           <StatStrip
+            className="stat-strip--grid2"
             label={ui.catalogTitle}
             items={[
               {

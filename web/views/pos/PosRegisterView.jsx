@@ -1395,15 +1395,36 @@ export function PosRegisterView({
           min-width: 0;
         }
         .pos-terminal-display {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 12px;
-          padding: 14px 16px;
+          display: grid;
+          gap: 10px;
+          padding: 12px 14px;
           background: #0E0F12;
           color: #F4F3F1;
           border-radius: 12px;
           border: 1px solid #24272F;
+        }
+        .pos-td-top {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+        }
+        .pos-td-mults {
+          display: grid;
+          grid-template-columns: repeat(4, minmax(0, 1fr));
+          gap: 6px;
+          padding-top: 8px;
+          border-top: 1px solid rgba(255, 255, 255, 0.1);
+        }
+        .pos-td-mults .pos-mult-btn {
+          min-height: 34px;
+          border-radius: 7px;
+          background: rgba(255, 255, 255, 0.08);
+          color: #D1D5DB;
+        }
+        .pos-td-mults .pos-mult-btn.is-active {
+          background: var(--brand-accent, #B23E25);
+          color: #FFFFFF;
         }
         .pos-td-left {
           display: grid;
@@ -2503,25 +2524,40 @@ export function PosRegisterView({
           <section className="pos-catalog-panel" aria-label={pt('quickTilesTitle')}>
             {phone && (
               <div className="pos-terminal-display" data-testid="pos-terminal-display">
-                <div className="pos-td-left">
-                  <span className="pos-td-kicker">
-                    {posTerm.saleTotal}
-                    {cart.length > 0 ? ` · ${formatTrimmedQty(cart.length, lang)} ${posTerm.itemsShort}` : ''}
-                  </span>
-                  <strong className="pos-td-amount">
-                    <bdi dir={dir}>{formatAfn(subtotalAfn, lang)}</bdi>
-                  </strong>
-                  {cart.length === 0 && <span className="pos-td-sub">{posTerm.emptyTicket}</span>}
+                <div className="pos-td-top">
+                  <div className="pos-td-left">
+                    <span className="pos-td-kicker">
+                      {posTerm.saleTotal}
+                      {cart.length > 0 ? ` · ${formatTrimmedQty(cart.length, lang)} ${posTerm.itemsShort}` : ''}
+                    </span>
+                    <strong className="pos-td-amount">
+                      <bdi dir={dir}>{formatAfn(subtotalAfn, lang)}</bdi>
+                    </strong>
+                    {cart.length === 0 && <span className="pos-td-sub">{posTerm.emptyTicket}</span>}
+                  </div>
+                  <button
+                    type="button"
+                    className="pos-td-cta"
+                    disabled={cart.length === 0}
+                    onClick={openCart}
+                    data-testid="pos-terminal-charge-btn"
+                  >
+                    {posTerm.openTicket}
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  className="pos-td-cta"
-                  disabled={cart.length === 0}
-                  onClick={openCart}
-                  data-testid="pos-terminal-charge-btn"
-                >
-                  {posTerm.openTicket}
-                </button>
+                <div className="pos-td-mults" role="group" aria-label="Multiplier">
+                  {[1, 2, 5, 10].map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      className={`pos-mult-btn ${qtyMult === m ? 'is-active' : ''}`}
+                      aria-pressed={qtyMult === m}
+                      onClick={() => setQtyMult(m)}
+                    >
+                      ×{m}
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
 
@@ -2536,19 +2572,21 @@ export function PosRegisterView({
                 ariaLabel={pt('quickTilesTitle')}
               />
 
-              <div className="pos-mult-bar" role="group" aria-label="Multiplier">
-                {[1, 2, 5, 10].map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    className={`pos-mult-btn ${qtyMult === m ? 'is-active' : ''}`}
-                    aria-pressed={qtyMult === m}
-                    onClick={() => setQtyMult(m)}
-                  >
-                    ×{m}
-                  </button>
-                ))}
-              </div>
+              {!phone && (
+                <div className="pos-mult-bar" role="group" aria-label="Multiplier">
+                  {[1, 2, 5, 10].map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      className={`pos-mult-btn ${qtyMult === m ? 'is-active' : ''}`}
+                      aria-pressed={qtyMult === m}
+                      onClick={() => setQtyMult(m)}
+                    >
+                      ×{m}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             {posMode === 'keypad' ? (

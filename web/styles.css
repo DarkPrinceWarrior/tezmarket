@@ -107,6 +107,23 @@ button.stat-item.is-active {
   box-shadow: 0 0 0 1.5px var(--brand);
 }
 
+@media (max-width: 768px) {
+  .stat-strip.stat-strip--grid2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    overflow-x: visible;
+    margin-inline: 0;
+    padding-inline: 0;
+  }
+  .stat-strip.stat-strip--grid2 .stat-item {
+    min-inline-size: 0;
+    max-inline-size: none;
+    flex: none;
+    padding: 12px;
+  }
+}
+
 *,
 *::before,
 *::after {
